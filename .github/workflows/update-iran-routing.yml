@@ -1,0 +1,97 @@
+name: Update Signed Iran Routing Data
+
+on:
+  schedule:
+    # Daily upstream & freshness validation at 03:00 UTC.
+    # Weekly IP ranges refresh runs on Sundays; live domain revalidation runs on 1st & 15th (~14 days).
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      refresh_ip:
+        description: 'Refresh RIPEstat IR IP ranges now'
+        type: boolean
+        default: true
+      revalidate_domains:
+        description: 'Run live DNS+RIPEstat domain revalidation now'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fuji-data-iran-routing
+  cancel-in-progress: false
+
+jobs:
+  update-and-sign:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install cryptography dependency
+        run: python3 -m pip install --quiet cryptography
+
+      - name: Run scheduled or manual data update with safety gates
+        id: update
+        env:
+          INPUT_REFRESH_IP: ${{ inputs.refresh_ip || '' }}
+          INPUT_REVALIDATE: ${{ inputs.revalidate_domains || '' }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          FLAGS="--validate-only"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            FLAGS=""
+            [ "$INPUT_REFRESH_IP" = "true" ] && FLAGS="$FLAGS --refresh-ip"
+            [ "$INPUT_REVALIDATE" = "true" ] && FLAGS="$FLAGS --revalidate-domains"
+            [ -z "$FLAGS" ] && FLAGS="--validate-only"
+          else
+            DOW="$(date -u +%u)"
+            DOM="$(date -u +%d)"
+            FLAGS="--check-upstreams"
+            [ "$DOW" = "7" ] && FLAGS="$FLAGS --refresh-ip"
+            if [ "$DOM" = "01" ] || [ "$DOM" = "15" ]; then
+              FLAGS="$FLAGS --revalidate-domains"
+            fi
+          fi
+          echo "Running update_iran_routing.py $FLAGS"
+          python3 scripts/update_iran_routing.py $FLAGS
+
+      - name: Sign release manifest if payloads changed
+        env:
+          FUJI_DATA_SIGNING_PRIVATE_KEY: ${{ secrets.FUJI_DATA_SIGNING_PRIVATE_KEY }}
+          SIGNING_KEY_ID: fuji-data-prod-2026-v1
+        run: |
+          if [ -z "$FUJI_DATA_SIGNING_PRIVATE_KEY" ]; then
+            echo "FUJI_DATA_SIGNING_PRIVATE_KEY secret is not configured; skipping signing."
+            exit 1
+          fi
+          python3 scripts/sign_release.py sign --repo-dir . --key-id "$SIGNING_KEY_ID"
+
+      - name: Verify signed release offline before commit
+        run: |
+          python3 scripts/sign_release.py verify \
+            --repo-dir . \
+            --public-key-spki "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWhRfPi62nfm7gseCbs4RHTjnEitY1cFgAT6n35pGRvNFyI0tCE+sSsJwrobX5+cEcWK0Z/WQDYOlww2rTjWMDg=="
+          (cd routing/iran/v1 && sha256sum -c CHECKSUMS.sha256)
+
+      - name: Commit and push only if verified changes exist
+        run: |
+          if git diff --quiet routing/iran/v1/; then
+            echo "No verified data changes to publish."
+            exit 0
+          fi
+          git config user.name "fuji-data-bot"
+          git config user.email "fuji-data-bot@users.noreply.github.com"
+          SEQ="$(python3 -c "import json; print(json.load(open('routing/iran/v1/manifest.json'))['releaseSequence'])")"
+          VER="$(python3 -c "import json; print(json.load(open('routing/iran/v1/manifest.json'))['dataVersion'])")"
+          git add routing/iran/v1/
+          git commit -m "Update routing/iran/v1 to $VER (sequence $SEQ)"
+          git push origin HEAD:main

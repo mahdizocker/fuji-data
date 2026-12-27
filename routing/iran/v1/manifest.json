@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "dataset": "routing/iran/v1",
+  "channel": "stable",
+  "repository": "mahdizocker/fuji-data",
+  "releaseSequence": 1,
+  "dataVersion": "2026.12.27",
+  "publishedAt": "2026-12-27T03:03:05Z",
+  "minExtensionVersion": 1,
+  "minClients": {
+    "fujiProxy": 1,
+    "fujiVpn": 1
+  },
+  "files": {
+    "domains": {
+      "path": "routing/iran/v1/domains.json",
+      "sha256": "1d1c17178ecc6560e93f7b730465a9391b32d9024bbc5098227f40708da6a52a",
+      "bytes": 999885,
+      "dataVersion": "2026.12.27",
+      "updatedAt": "2026-12-27T02:56:34Z"
+    },
+    "ipRanges": {
+      "path": "routing/iran/v1/ip-ranges.json",
+      "sha256": "3714b8bb654b1e37a95884b8c6217b467a262211cf9ebab7a5b26a1f65ec4f85",
+      "bytes": 129275,
+      "dataVersion": "2026.12.25",
+      "updatedAt": "2026-12-25T00:00:00Z"
+    }
+  },
+  "coverage": {
+    "verifiedRecords": 35,
+    "aliases": 2,
+    "routingListDomains": 57489,
+    "independentRevalidatedDomains": 32072,
+    "v2flyDomains": 98,
+    "bootmortisOnlyDomains": 25319,
+    "withheldDomains": 571,
+    "ipv4Ranges": 1751,
+    "ipv6Ranges": 578
+  },
+  "sources": [
+    {
+      "name": "v2fly/domain-list-community",
+      "url": "https://raw.githubusercontent.com/v2fly/domain-list-community/2c22408bf551d648cad456c14499ca7a508e8952/data/category-ir",
+      "license": "MIT",
+      "revision": "2c22408bf551d648cad456c14499ca7a508e8952",
+      "updatedAt": "2026-12-25T10:43:04Z",
+      "sha256": "4b09de88a12ee3633a0068691f96ce2aafe03fbebf193904864a71f93e55fb8b"
+    },
+    {
+      "name": "fuji-revalidated-ir-hosted",
+      "url": "https://stat.ripe.net/data/country-resource-list/data.json?resource=ir&v4_format=prefix",
+      "license": "MIT + RIPE NCC Open Registry Data",
+      "revision": "2026-12-27",
+      "updatedAt": "2026-12-27T02:56:34Z",
+      "sha256": "99a24670d0b87b73a89c8c8c919615fd0d07b2be3a9fd6a378d1f29b7231b55e"
+    },
+    {
+      "name": "bootmortis/iran-hosted-domains",
+      "url": "https://github.com/bootmortis/iran-hosted-domains/releases/download/202610230802/clash_rules_other.txt",
+      "license": "MIT",
+      "revision": "202610230802",
+      "updatedAt": "2026-10-23T08:04:29Z",
+      "sha256": "954339cbbeba9dcf8b8bf0a5ec3c14d85a436bfe09a98050a4e628bfc080d717"
+    },
+    {
+      "name": "Public Suffix List",
+      "url": "https://raw.githubusercontent.com/publicsuffix/list/fb7b2f6c14cfb03225337305b59adbc9a0fadc1e/public_suffix_list.dat",
+      "license": "MPL-2.0",
+      "revision": "fb7b2f6c14cfb03225337305b59adbc9a0fadc1e",
+      "updatedAt": "2026-12-23T14:21:45Z",
+      "sha256": "7ecd6f01abce58910eafb7c4c6995ef2110c2bb1c492e25744cc0c9f4546d041"
+    },
+    {
+      "name": "RIPEstat Country Resource List",
+      "url": "https://stat.ripe.net/data/country-resource-list/data.json?resource=ir&v4_format=prefix",
+      "license": "RIPE NCC Open Registry Data",
+      "updatedAt": "2026-12-25T00:00:00Z",
+      "sha256": "9816d17743ab7ea90f2e0502b88f4b957135287062f22f2f0579b488545e6072"
+    }
+  ]
+}
