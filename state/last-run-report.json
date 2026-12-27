@@ -1,14 +1,12 @@
 {
-  "startedAt": "2026-12-27T09:51:10Z",
+  "startedAt": "2026-12-27T10:54:51Z",
   "flags": {
     "check_upstreams": true,
-    "refresh_ip": true,
-    "revalidate_domains": true,
+    "refresh_ip": false,
+    "revalidate_domains": false,
     "validate_only": false,
     "concurrency": 160
   },
-  "ipRefreshed": true,
-  "irAsnCount": 862,
   "v2fly": {
     "sha": "2c22408bf551d648cad456c14499ca7a508e8952",
     "updatedAt": "2026-12-25T10:43:04Z",
@@ -19,63 +17,12 @@
     "revision": "fb7b2f6c14cfb03225337305b59adbc9a0fadc1e",
     "suffixCount": 9184
   },
-  "discoveryMirrors": [
-    {
-      "name": "ITO mirror",
-      "url": "https://raw.githubusercontent.com/bootmortis/ito-gov-mirror/de09c9fa8017a7240842397952e4822f9cb87f03/out/domains.csv",
-      "license": "MIT",
-      "revision": "de09c9fa8017a7240842397952e4822f9cb87f03",
-      "status": "ok",
-      "candidates": 20371
-    },
-    {
-      "name": "Enamad mirror",
-      "url": "https://raw.githubusercontent.com/bootmortis/enamad-mirror/399737bbec2551b31f1e971d51fa2f487a597598/out/domains.csv",
-      "license": "MIT",
-      "revision": "399737bbec2551b31f1e971d51fa2f487a597598",
-      "status": "ok",
-      "candidates": 40754
-    },
-    {
-      "name": "IWMF mirror",
-      "url": "https://raw.githubusercontent.com/Chocolate4U/iwmf.ir-Mirror/bba2d1d57abc03764b556e71fa7a3ace6fd1e45a/data/iwmf.csv",
-      "license": "MIT",
-      "revision": "bba2d1d57abc03764b556e71fa7a3ace6fd1e45a",
-      "status": "ok",
-      "candidates": 10269
-    }
-  ],
-  "rotation": {
-    "retiredCursorDomain": "atrmahmudi.com",
-    "retiredPoolSize": 14145,
-    "retiredBatchSize": 1500,
-    "retiredFullCyclesCompleted": 0,
-    "discoveryCursorDomain": "ecomarketshow.com",
-    "discoveryPoolSize": 18795,
-    "discoveryBatchSize": 5000,
-    "discoveryFullCyclesCompleted": 0
-  },
-  "revalidation": {
-    "probed": 50890,
-    "passedIrIp": 35100,
-    "passedIrBgpAsn": 295,
-    "rejectedIrNsOrForeign": 7713,
-    "discoveredNew": 0,
-    "recoveredFromQuarantine": 35,
-    "quarantinedTransient": 2723,
-    "quarantinedSuspect": 7732,
-    "retiredStaleOrDead": 3753,
-    "bootmortisTailPromoted": 15,
-    "bootmortisTailRemoved": 7132,
-    "previousRoutingListDomains": 45842,
-    "newRoutingListDomains": 38193
-  },
   "validation": {
     "activeRoutingDomains": 38193,
     "ipv4Ranges": 1751,
     "ipv6Ranges": 578
   },
   "changed": true,
-  "elapsedSeconds": 322.3,
+  "elapsedSeconds": 3.68,
   "ok": true
 }

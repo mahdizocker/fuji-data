@@ -3,9 +3,9 @@
   "dataset": "routing/iran/v1",
   "channel": "stable",
   "repository": "mahdizocker/fuji-data",
-  "releaseSequence": 4,
+  "releaseSequence": 5,
   "dataVersion": "2026.12.27",
-  "publishedAt": "2026-12-27T09:56:32Z",
+  "publishedAt": "2026-12-27T10:54:55Z",
   "minExtensionVersion": 1,
   "minClients": {
     "fujiProxy": 1,
@@ -14,10 +14,10 @@
   "files": {
     "domains": {
       "path": "routing/iran/v1/domains.json",
-      "sha256": "096817ba70295fcacd8715d4ddb4422d850bd761d1c4601331ba3f710ce93498",
-      "bytes": 699925,
+      "sha256": "a29634343a3b6616133a87510e6dfd9a409f645d714bf03a836e60dda1c337aa",
+      "bytes": 699922,
       "dataVersion": "2026.12.27",
-      "updatedAt": "2026-12-27T09:56:31Z"
+      "updatedAt": "2026-12-27T10:54:54Z"
     },
     "ipRanges": {
       "path": "routing/iran/v1/ip-ranges.json",

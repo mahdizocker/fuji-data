@@ -2,6 +2,6 @@
   "version": 1,
   "algorithm": "ECDSA-P256-SHA256",
   "keyId": "fuji-data-prod-2026-v1",
-  "manifestSha256": "e53953a26fb2bcd1809f5169b80420a87e6b2a83fcbd5e3069c7d6638482e2eb",
-  "signature": "9+JAmbfDk5eysJ5Kg9/1XOF5qGkZhYu3b92Y9yxECGUvm3/4/0pBtGjlKMx78RFnLUQEG1AaVqzZ9LV68i60YA=="
+  "manifestSha256": "460d8e78748c9116159939356002e669312a2c72eaed688e3bd46de21c6a4d7d",
+  "signature": "VFP9PmQEmQYFgqdyTfJLIS7sb58Wcx5pxkv2V6ZOOFWdjmFx+a+3qXA0mxbS9A345ezVl4UE6fQv7EeI/9P/Yw=="
 }
