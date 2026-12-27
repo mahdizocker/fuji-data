@@ -1,0 +1,69 @@
+{
+  "startedAt": "2026-12-27T04:17:38Z",
+  "flags": {
+    "check_upstreams": true,
+    "refresh_ip": true,
+    "revalidate_domains": true,
+    "validate_only": false,
+    "concurrency": 160
+  },
+  "ipRefreshed": true,
+  "irAsnCount": 862,
+  "v2fly": {
+    "sha": "2c22408bf551d648cad456c14499ca7a508e8952",
+    "updatedAt": "2026-12-25T10:43:04Z",
+    "changed": false,
+    "domains": 183
+  },
+  "psl": {
+    "revision": "fb7b2f6c14cfb03225337305b59adbc9a0fadc1e",
+    "suffixCount": 9184
+  },
+  "discoveryMirrors": [
+    {
+      "name": "ITO mirror",
+      "url": "https://raw.githubusercontent.com/bootmortis/ito-gov-mirror/main/out/domains.csv",
+      "license": "MIT",
+      "status": "ok",
+      "candidates": 20371
+    },
+    {
+      "name": "Enamad mirror",
+      "url": "https://raw.githubusercontent.com/bootmortis/enamad-mirror/main/out/domains.csv",
+      "license": "MIT",
+      "status": "ok",
+      "candidates": 0
+    },
+    {
+      "name": "IWMF mirror",
+      "url": "https://raw.githubusercontent.com/Chocolate4U/iwmf.ir-Mirror/main/data/iwmf.csv",
+      "license": "MIT",
+      "status": "ok",
+      "candidates": 10244
+    }
+  ],
+  "revalidation": {
+    "probed": 62391,
+    "passedIrIp": 34330,
+    "passedIrBgpAsn": 284,
+    "passedIrNs": 422,
+    "discoveredNew": 3085,
+    "recoveredFromQuarantine": 0,
+    "quarantinedTransient": 18,
+    "quarantinedSuspect": 103,
+    "retiredStaleOrDead": 0,
+    "bootmortisTailPromoted": 1326,
+    "bootmortisTailDeadPruned": 14140,
+    "previousRoutingListDomains": 57489,
+    "newRoutingListDomains": 45005,
+    "bootmortisTailDeadPrunedApplied": 14140
+  },
+  "validation": {
+    "activeRoutingDomains": 45005,
+    "ipv4Ranges": 1751,
+    "ipv6Ranges": 578
+  },
+  "changed": true,
+  "elapsedSeconds": 188.4,
+  "ok": true
+}
