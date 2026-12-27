@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "dataset": "privacy/filters/v1",
-  "runAt": "2026-12-27T11:02:34Z",
-  "elapsedSeconds": 18.08,
+  "runAt": "2026-12-27T11:32:30Z",
+  "elapsedSeconds": 2.8,
   "checkedUpstreams": true,
   "changed": true,
   "totalDomains": 6368,
@@ -11,27 +11,27 @@
   "totalMegabytesDecimal": 0.1217,
   "deltas": {
     "ads": {
-      "previous": 0,
+      "previous": 2547,
       "current": 2547
     },
     "trackers": {
-      "previous": 0,
+      "previous": 1084,
       "current": 1084
     },
     "malware": {
-      "previous": 0,
+      "previous": 2500,
       "current": 2500
     },
     "social": {
-      "previous": 0,
+      "previous": 62,
       "current": 62
     },
     "cookie-banners": {
-      "previous": 0,
+      "previous": 69,
       "current": 69
     },
     "annoyances": {
-      "previous": 0,
+      "previous": 106,
       "current": 106
     }
   },

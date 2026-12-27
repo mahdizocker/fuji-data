@@ -1,0 +1,172 @@
+{
+  "schemaVersion": 1,
+  "dataset": "privacy/filters/v1",
+  "channel": "stable",
+  "repository": "mahdizocker/fuji-data",
+  "releaseSequence": 1,
+  "dataVersion": "2026.12.27",
+  "publishedAt": "2026-12-27T11:32:33Z",
+  "expiresAt": "2027-03-27T11:32:33Z",
+  "maxValidDays": 90,
+  "minExtensionVersion": 1,
+  "minClients": {
+    "fujiProxy": 1,
+    "fujiVpn": 1
+  },
+  "files": {
+    "ads": {
+      "path": "privacy/filters/v1/ads.json",
+      "sha256": "c213c1032d8be6e819a6ac26fe1e275cc89e7f6caec5fcec0e1e669a9f95c6cb",
+      "bytes": 45515,
+      "domainCount": 2547,
+      "pathPatternCount": 0,
+      "updatedAt": "2026-12-27T11:32:30Z"
+    },
+    "trackers": {
+      "path": "privacy/filters/v1/trackers.json",
+      "sha256": "0e6773d9350b81f0a4a73f71495cafb392920027b3de31fbe02ecea2069bf124",
+      "bytes": 24306,
+      "domainCount": 1084,
+      "pathPatternCount": 0,
+      "updatedAt": "2026-12-27T11:32:30Z"
+    },
+    "malware": {
+      "path": "privacy/filters/v1/malware.json",
+      "sha256": "c0dd6354eb21960f47873bcb86fbf39e7b8bfccb99bdbd889c1ba04056c79a18",
+      "bytes": 47112,
+      "domainCount": 2500,
+      "pathPatternCount": 0,
+      "updatedAt": "2026-12-27T11:32:30Z"
+    },
+    "social": {
+      "path": "privacy/filters/v1/social.json",
+      "sha256": "c95d01745b819cdbc54c757c3f43da487134c8e5f3acea4378cf803f3a727c1e",
+      "bytes": 1611,
+      "domainCount": 62,
+      "pathPatternCount": 6,
+      "updatedAt": "2026-12-27T11:32:30Z"
+    },
+    "cookie-banners": {
+      "path": "privacy/filters/v1/cookie-banners.json",
+      "sha256": "548aa50cc7d93853af7263b04564b13eb6bd291cef24e71eaef3fa6eae81dae2",
+      "bytes": 1386,
+      "domainCount": 69,
+      "pathPatternCount": 0,
+      "updatedAt": "2026-12-27T11:32:30Z"
+    },
+    "annoyances": {
+      "path": "privacy/filters/v1/annoyances.json",
+      "sha256": "b5f41807d8ed0f39ef72473ecab69b7e11b04b2c7b60334791a7743ceba21943",
+      "bytes": 1812,
+      "domainCount": 106,
+      "pathPatternCount": 2,
+      "updatedAt": "2026-12-27T11:32:30Z"
+    }
+  },
+  "safeguards": {
+    "path": "privacy/filters/v1/safeguards.json",
+    "sha256": "ad8335d705145bf02d270e2c2f77a9d52d79c757b7048aef3d0f96730fb26d94",
+    "bytes": 3946,
+    "protectedCount": 171
+  },
+  "coverage": {
+    "ads": 2547,
+    "trackers": 1084,
+    "malware": 2500,
+    "social": 62,
+    "cookie-banners": 69,
+    "annoyances": 106,
+    "totalDomains": 6368,
+    "totalBytes": 121742
+  },
+  "sources": [
+    {
+      "name": "Fuji Proxy Curated Privacy Lists (Global + Iran)",
+      "license": "MIT",
+      "role": "curated-baseline",
+      "revision": "2026.12.27",
+      "updatedAt": "2026-12-27T04:00:00Z"
+    },
+    {
+      "name": "Public Suffix List",
+      "url": "https://raw.githubusercontent.com/publicsuffix/list/fb7b2f6c14cfb03225337305b59adbc9a0fadc1e/public_suffix_list.dat",
+      "license": "MPL-2.0",
+      "role": "anti-fp-filter",
+      "revision": "fb7b2f6c14cfb03225337305b59adbc9a0fadc1e",
+      "updatedAt": "2026-12-23T14:21:45Z",
+      "sha256": "7ecd6f01abce58910eafb7c4c6995ef2110c2bb1c492e25744cc0c9f4546d041"
+    },
+    {
+      "name": "v2fly/domain-list-community",
+      "url": "https://github.com/v2fly/domain-list-community/tree/2c22408bf551d648cad456c14499ca7a508e8952",
+      "license": "MIT",
+      "role": "ads-and-telemetry",
+      "revision": "2c22408bf551d648cad456c14499ca7a508e8952",
+      "updatedAt": "2026-12-25T10:43:04Z",
+      "sha256": "37cc894226be084796de1a7b67ecaf4c550a5c05d915eb8778cb871fd4a20096"
+    },
+    {
+      "name": "StevenBlack/hosts (data/StevenBlack)",
+      "url": "https://raw.githubusercontent.com/StevenBlack/hosts/518938b16b8d6b9857b835a8d3086ea8193ac2e8/data/StevenBlack/hosts",
+      "license": "MIT",
+      "role": "ads-and-trackers",
+      "revision": "518938b16b8d6b9857b835a8d3086ea8193ac2e8",
+      "updatedAt": "2026-12-26T21:05:01Z",
+      "sha256": "e22c4e20575a71e8a82763bb95c7bda721836cc3703c058225d1409de59b466d"
+    },
+    {
+      "name": "StevenBlack/hosts (data/add.Risk)",
+      "url": "https://raw.githubusercontent.com/StevenBlack/hosts/518938b16b8d6b9857b835a8d3086ea8193ac2e8/data/add.Risk/hosts",
+      "license": "MIT",
+      "role": "malware",
+      "revision": "518938b16b8d6b9857b835a8d3086ea8193ac2e8",
+      "updatedAt": "2026-12-26T21:05:01Z",
+      "sha256": "baedee79b7a3b9e1825080f4daf42a7d9dc37eda03a4381b332b7ef807129b0e"
+    },
+    {
+      "name": "StevenBlack/hosts (data/add.2o7Net)",
+      "url": "https://raw.githubusercontent.com/StevenBlack/hosts/518938b16b8d6b9857b835a8d3086ea8193ac2e8/data/add.2o7Net/hosts",
+      "license": "MIT",
+      "role": "trackers",
+      "revision": "518938b16b8d6b9857b835a8d3086ea8193ac2e8",
+      "updatedAt": "2026-12-26T21:05:01Z",
+      "sha256": "e683123f72130881d146f3407308aecc7181e7d3ee11623d58e6da49c1949ead"
+    },
+    {
+      "name": "anudeepND/blacklist (adservers.txt)",
+      "url": "https://raw.githubusercontent.com/anudeepND/blacklist/8348a4d2a3b5d0e367bc5f2fae91cf949a50361e/adservers.txt",
+      "license": "MIT",
+      "role": "ads",
+      "revision": "8348a4d2a3b5d0e367bc5f2fae91cf949a50361e",
+      "updatedAt": "2025-12-27T06:09:55Z",
+      "sha256": "4cbe4ca57d726b9964f5b782cc7c211243cd7f7fa4b5947af3a2b3ec3560477e"
+    },
+    {
+      "name": "anudeepND/blacklist (CoinMiner.txt)",
+      "url": "https://raw.githubusercontent.com/anudeepND/blacklist/8348a4d2a3b5d0e367bc5f2fae91cf949a50361e/CoinMiner.txt",
+      "license": "MIT",
+      "role": "malware",
+      "revision": "8348a4d2a3b5d0e367bc5f2fae91cf949a50361e",
+      "updatedAt": "2025-12-27T06:09:55Z",
+      "sha256": "809b37362a7d82f55fe611148d3dc02c498637519a518c63b4fbef38fde775b8"
+    },
+    {
+      "name": "mitchellkrogza/Phishing.Database (phishing-domains-ACTIVE2.txt)",
+      "url": "https://raw.githubusercontent.com/mitchellkrogza/Phishing.Database/164a3ac7735b5fa568b85b61cceefedfe131a2f3/phishing-domains-ACTIVE/phishing-domains-ACTIVE2.txt",
+      "license": "MIT",
+      "role": "malware",
+      "revision": "164a3ac7735b5fa568b85b61cceefedfe131a2f3",
+      "updatedAt": "2026-12-26T22:30:42Z",
+      "sha256": "39e7c8832ae147b0949c48cecfd83202defe4c49e2745586aca4cef1b3490334"
+    },
+    {
+      "name": "mitchellkrogza/Phishing.Database (phishing-domains-NEW-today1.txt)",
+      "url": "https://raw.githubusercontent.com/mitchellkrogza/Phishing.Database/164a3ac7735b5fa568b85b61cceefedfe131a2f3/phishing-domains-NEW-today/phishing-domains-NEW-today1.txt",
+      "license": "MIT",
+      "role": "malware",
+      "revision": "164a3ac7735b5fa568b85b61cceefedfe131a2f3",
+      "updatedAt": "2026-12-26T22:30:42Z",
+      "sha256": "f07fc479f58129c21242b4a7a1a6c0aedc30cf890d904223b081104b1bcbd750"
+    }
+  ]
+}
