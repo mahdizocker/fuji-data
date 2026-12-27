@@ -3,20 +3,18 @@
 
 Zero proprietary code, zero third-party network dependencies (Python stdlib only).
 Design guarantees:
-- Refreshes licensed public upstreams: RIPEstat IR IPv4/IPv6 + ASNs, v2fly category-ir &
-  category-ads-ir (MIT), Public Suffix List (MPL-2.0), and MIT Iranian registry mirrors
-  (ITO / Enamad / IWMF) + bootmortis MIT list.
-- Fast async UDP DNS across independent resolvers (1.1.1.1 + 8.8.8.8 + 1.0.0.1 + 8.8.4.4)
-  with Team Cymru BGP Origin ASN and Iranian authoritative NS corroboration.
-- Explicit Quarantine / Retry / Automatic Recovery state machine (state/domain-health.json):
-  * Transient DNS errors / timeouts NEVER cause immediate deletion; domain enters
-    quarantine_transient while preserving its ORIGINAL unextended verifiedAt (no synthetic
-    freshness; 90-day client fail-safe stays intact) and recovers automatically once healthy.
-  * Confirmed dual-resolver NXDOMAIN requires 2 consecutive strikes before retiring.
-  * Foreign IP / sinkhole immediately exits active routingLists (safety-first) while staying
-    in quarantine_suspect for 3 cycles so a domain returning to Iran recovers automatically.
-- Fail-closed atomic publishing: aborts without touching last known-good files if runner
-  transient error rate >25%, coverage drops >40%, global/PSL domains appear, or schema fails.
+- Strictly separates Service Identity, Server Network Location, and CDN/Shared Infra Status:
+  * Authoritative Iranian Nameservers (NS) NEVER admit a domain to Direct routing.
+  * Shared foreign CDNs/clouds (Cloudflare, Fastly, Akamai, CloudFront, Hetzner, etc.) are
+    always rejected even if NS is Iranian.
+  * BGP Origin ASN corroboration requires 100% of origin ASNs (no MOAS foreign ASN), BOTH A
+    and AAAA records corroborated, AND official MIT Iranian registry mirror identity (ITO /
+    Enamad / IWMF) — never uncorroborated IP/ASN or bootmortis-only entries.
+- Starvation-proof deterministic round-robin cursor across retired and discovery pools.
+- Unified contradiction-free state machine across ALL paths (revalidated, bootmortis-only,
+  quarantined, retired): NO domain in quarantine_suspect or retired may EVER appear in active
+  routingLists (enforced as a fail-closed validation invariant).
+- Fail-closed atomic publishing with runner DNS outage (>25%) and coverage drop (>40%) guards.
 """
 
 from __future__ import annotations
@@ -40,7 +38,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 V1_DIR = REPO_ROOT / 'routing' / 'iran' / 'v1'
@@ -76,10 +74,12 @@ MAX_RUNNER_TRANSIENT_RATIO = 0.25
 MAX_TRANSIENT_STRIKES = 3
 MAX_NXDOMAIN_STRIKES = 2
 MAX_QUARANTINE_RECOVERY_CYCLES = 3
-MAX_BOOTMORTIS_DEAD_PRUNE_RATIO = 0.35
+RETIRED_ROTATION_BATCH_SIZE = 1500
+DISCOVERY_ROTATION_BATCH_SIZE = 5000
 
 RESOLVERS = [('1.1.1.1', 53), ('8.8.8.8', 53), ('1.0.0.1', 53), ('8.8.4.4', 53)]
 
+# Global / shared / foreign-CDN / blocked services that MUST NEVER be routed Direct
 GLOBAL_BLOCKLIST = {
     'google.com', 'googleusercontent.com', 'googleapis.com', 'gstatic.com', 'googlevideo.com',
     'googletagmanager.com', 'youtube.com', 'youtu.be', 'microsoft.com', 'microsoftonline.com',
@@ -96,12 +96,31 @@ GLOBAL_BLOCKLIST = {
     'signal.org', 'proton.me', 'anthropic.com', 'huggingface.co',
 }
 
-IRANIAN_CDN_OR_HOST_NS_SUFFIXES = (
-    '.ir', '.arvancdn.ir', '.arvancloud.ir', '.arvancloud.com',
-    '.iranserver.com', '.hostiran.net', '.parsvds.com', '.parsdev.com', '.netafraz.com',
-    '.abtinweb.com', '.mizbanfa.net', '.shatelhost.com', '.iranhost.com', '.bertina.us',
-    '.saba.host', '.limoo.host', '.parspack.com', '.derak.cloud', '.abrnoc.com',
-)
+# Explicit separation of CDN & foreign shared cloud ASNs from domestic hosting ASNs
+FOREIGN_SHARED_CDN_OR_CLOUD_ASNS = {
+    '13335',  # Cloudflare
+    '209242', # Cloudflare Spectrum
+    '54113',  # Fastly
+    '20940', '16625',  # Akamai
+    '16509', '14618',  # Amazon AWS / CloudFront
+    '15169', '396982', # Google Cloud / CDN
+    '8075',   # Microsoft Azure
+    '19551',  # Imperva / Incapsula
+    '30148',  # Sucuri
+    '15133',  # Edgecast / Edgio
+    '24940',  # Hetzner
+    '14061',  # DigitalOcean
+    '16276',  # OVH
+    '60781',  # LeaseWeb
+    '63949',  # Linode / Akamai Cloud
+    '20473',  # Vultr
+}
+
+IRANIAN_CDN_ASNS = {
+    '208006', '202468',  # ArvanCloud
+    '205647',            # Derak Cloud
+    '209371',            # Sotoon
+}
 
 LABEL_RE = re.compile(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$')
 
@@ -173,8 +192,48 @@ def domain_suffixes(domain: str):
         cur = cur[dot + 1:]
 
 
+def has_registry_mirror_source(sources: list[str] | set[str]) -> bool:
+    return any(
+        any(tok in s for tok in ('/ito-gov-mirror/', '/enamad-mirror/', '/iwmf.ir-Mirror/'))
+        for s in sources
+    )
+
+
+def select_rotation_batch(
+    pool: list[str],
+    cursor_domain: str | None,
+    batch_size: int,
+) -> tuple[list[str], str | None, bool]:
+    """Deterministic starvation-proof round-robin slice over a sorted domain pool.
+
+    Uses bisect_right on `cursor_domain` so insertions/deletions before the cursor
+    never starve or skip domains. Returns `(batch, next_cursor_domain, wrapped)`.
+    """
+    ordered = sorted(set(pool))
+    if not ordered or batch_size <= 0:
+        return [], None, False
+    if len(ordered) <= batch_size:
+        return ordered, ordered[-1], True
+
+    start = bisect.bisect_right(ordered, cursor_domain) if cursor_domain else 0
+    wrapped = False
+    if start >= len(ordered):
+        start = 0
+        wrapped = True
+
+    batch = ordered[start:start + batch_size]
+    if len(batch) < batch_size and start > 0:
+        need = batch_size - len(batch)
+        batch = batch + ordered[:min(start, need)]
+        wrapped = True
+    elif start + batch_size >= len(ordered):
+        wrapped = True
+
+    return batch, batch[-1], wrapped
+
+
 def http_get_bytes(url: str, max_bytes: int = 16 * 1024 * 1024, timeout: int = 30) -> bytes:
-    headers = {'User-Agent': 'FujiData-AutonomousUpdater/2'}
+    headers = {'User-Agent': 'FujiData-AutonomousUpdater/3'}
     token = os.environ.get('GITHUB_TOKEN')
     if token and url.startswith('https://api.github.com/'):
         headers['Authorization'] = f'Bearer {token}'
@@ -196,7 +255,7 @@ def http_get_bytes(url: str, max_bytes: int = 16 * 1024 * 1024, timeout: int = 3
     raise RuntimeError(f'Failed to fetch {url}: {last_err}')
 
 
-# ---------- Async UDP DNS (stdlib-only, dual-resolver, BGP ASN, NS) ----------
+# ---------- Async UDP DNS (stdlib-only, dual-resolver A+AAAA + strict BGP Origin ASN) ----------
 
 def _encode_qname(name: str) -> bytes:
     out = b''
@@ -221,36 +280,9 @@ def _skip_name(pkt: bytes, off: int) -> int:
     return len(pkt)
 
 
-def _decode_name(pkt: bytes, off: int) -> tuple[str, int]:
-    labels: list[str] = []
-    jumped = False
-    orig_next = off
-    for _ in range(64):
-        if off >= len(pkt):
-            break
-        ln = pkt[off]
-        if ln == 0:
-            if not jumped:
-                orig_next = off + 1
-            break
-        if (ln & 0xC0) == 0xC0:
-            if off + 1 >= len(pkt):
-                break
-            ptr = ((ln & 0x3F) << 8) | pkt[off + 1]
-            if not jumped:
-                orig_next = off + 2
-                jumped = True
-            off = ptr
-        else:
-            off += 1
-            labels.append(pkt[off:off + ln].decode('ascii', errors='ignore').lower())
-            off += ln
-    return '.'.join(labels), orig_next
-
-
-def _parse_dns(pkt: bytes) -> tuple[int, list[str], list[str], list[str]]:
+def _parse_dns(pkt: bytes) -> tuple[int, list[str], list[str]]:
     if len(pkt) < 12:
-        return -1, [], [], []
+        return -1, [], []
     _, flags, qdcount, ancount, _, _ = struct.unpack('!HHHHHH', pkt[:12])
     rcode = flags & 0x0F
     off = 12
@@ -258,7 +290,6 @@ def _parse_dns(pkt: bytes) -> tuple[int, list[str], list[str], list[str]]:
         off = _skip_name(pkt, off) + 4
     ips: list[str] = []
     txts: list[str] = []
-    nss: list[str] = []
     for _ in range(ancount):
         off = _skip_name(pkt, off)
         if off + 10 > len(pkt):
@@ -270,10 +301,6 @@ def _parse_dns(pkt: bytes) -> tuple[int, list[str], list[str], list[str]]:
             ips.append(str(ipaddress.IPv4Address(rdata)))
         elif rtype == 28 and rdlen == 16:
             ips.append(str(ipaddress.IPv6Address(rdata)))
-        elif rtype == 2:
-            ns, _ = _decode_name(pkt, off)
-            if ns:
-                nss.append(ns)
         elif rtype == 16:
             i = 0
             chunks = []
@@ -283,7 +310,7 @@ def _parse_dns(pkt: bytes) -> tuple[int, list[str], list[str], list[str]]:
                 i += 1 + n
             txts.append(''.join(chunks))
         off += rdlen
-    return rcode, ips, txts, nss
+    return rcode, ips, txts
 
 
 class _UdpDnsClient(asyncio.DatagramProtocol):
@@ -316,17 +343,77 @@ class _UdpDnsClient(asyncio.DatagramProtocol):
                 return _parse_dns(data)
             except Exception:
                 self.pending.pop(txid, None)
-        return -1, [], [], []
+        return -1, [], []
+
+
+def evaluate_network_signals(
+    ips: list[str],
+    ip_to_asns: dict[str, set[str]],
+    in_ir_range: Any,
+    ir_asns: set[str],
+    service_identity: str,
+) -> tuple[str, str, str]:
+    """Pure, auditable classifier separating Service Identity, Server Location, and CDN Status.
+
+    Returns `(verdict, serverLocation, cdnStatus)`.
+    - Authoritative NS is NEVER an admission signal.
+    - Any non-global/sinkhole IP -> hard_foreign_or_sinkhole.
+    - Any IP in a foreign shared CDN/cloud ASN -> hard_foreign_or_sinkhole (foreign_cdn_or_cloud).
+    - Iranian CDN IPs require official `registry_mirror` service identity AND 100% IR IPs.
+    - BGP Origin ASN corroboration requires:
+      (a) `service_identity == 'registry_mirror'` (ITO/Enamad/IWMF),
+      (b) EVERY non-RIPE-IR IP has non-empty origin ASNs that are a strict subset of `ir_asns`
+          (no MOAS foreign ASN, no uncorroborated IPv6).
+    """
+    if not ips:
+        return 'transient_error', 'unresolved', 'none'
+
+    ip_objs = [ipaddress.ip_address(x) for x in ips]
+    if any(not ip.is_global for ip in ip_objs):
+        return 'hard_foreign_or_sinkhole', 'sinkhole_or_private', 'none'
+
+    all_asns: set[str] = set()
+    for x in ips:
+        all_asns |= ip_to_asns.get(x, set())
+
+    if all_asns & FOREIGN_SHARED_CDN_OR_CLOUD_ASNS:
+        return 'hard_foreign_or_sinkhole', 'foreign_ip', 'foreign_cdn_or_cloud'
+
+    cdn_status = 'iranian_cdn' if (all_asns & IRANIAN_CDN_ASNS) else 'none'
+
+    if all(in_ir_range(x) for x in ips):
+        if cdn_status == 'iranian_cdn' and service_identity != 'registry_mirror':
+            return 'hard_foreign_or_sinkhole', 'ir_cdn_unverified_identity', 'iranian_cdn'
+        if service_identity not in ('registry_mirror', 'bootmortis_list'):
+            return 'hard_foreign_or_sinkhole', 'ir_ip_unverified_identity', cdn_status
+        return 'pass_ir_ip', 'ir_ripe_ip', cdn_status
+
+    # Non-RIPE-IR prefix: ONLY admit if corroborated by BOTH official registry_mirror identity
+    # AND 100% of origin ASNs for every non-IR-range IP are strictly within official RIPEstat IR ASNs (zero MOAS foreign ASN).
+    if service_identity == 'registry_mirror' and ir_asns:
+        all_bgp_ir = True
+        for x in ips:
+            if in_ir_range(x):
+                continue
+            asns = ip_to_asns.get(x, set())
+            if not asns or not asns.issubset(ir_asns):
+                all_bgp_ir = False
+                break
+        if all_bgp_ir:
+            return 'pass_ir_bgp_asn', 'ir_bgp_origin_asn', cdn_status
+
+    has_some_ir = any(in_ir_range(x) for x in ips)
+    return 'hard_foreign_or_sinkhole', ('mixed_ip' if has_some_ir else 'foreign_ip'), cdn_status
 
 
 async def probe_domains_live(
     domains: list[str],
     ip_snap: dict[str, Any],
     ir_asns: set[str],
-    ir_ns_eligible: set[str],
+    service_identities: dict[str, str],
     concurrency: int = 160,
-) -> dict[str, str]:
-    """Classify domains into: pass_ir_ip, pass_ir_bgp_asn, pass_ir_ns, transient_error, hard_nxdomain, hard_foreign_or_sinkhole."""
+) -> dict[str, dict[str, str]]:
+    """Live dual-resolver A+AAAA + Team Cymru BGP Origin ASN probe (zero NS-based admission)."""
     if not domains:
         return {}
     v4_s = [int(a, 16) for a, _ in ip_snap['ipv4Ranges']]
@@ -346,62 +433,67 @@ async def probe_domains_live(
     loop = asyncio.get_running_loop()
     transport, client = await loop.create_datagram_endpoint(_UdpDnsClient, local_addr=('0.0.0.0', 0))
     sem = asyncio.Semaphore(concurrency)
-    verdicts: dict[str, str] = {}
-    non_ir_candidates: dict[str, list[str]] = {}
-    unique_non_ir_ips: set[str] = set()
+    results: dict[str, dict[str, str]] = {}
+    resolved_ips_map: dict[str, list[str]] = {}
+    unique_ips_for_asn: set[str] = set()
 
     try:
         async def resolve_one(idx: int, d: str):
             async with sem:
                 s1 = RESOLVERS[idx % 2]
                 s2 = RESOLVERS[(idx + 1) % 2]
-                rc, ips, _, _ = await client.query(d, 1, s1)
-                if rc in (-1, 2):
-                    rc, ips, _, _ = await client.query(d, 1, s2)
+                rc4, ips4, _ = await client.query(d, 1, s1)
+                if rc4 in (-1, 2):
+                    rc4, ips4, _ = await client.query(d, 1, s2)
+                rc6, ips6, _ = await client.query(d, 28, s1)
+                ips = list(dict.fromkeys(ips4 + ips6))
                 if ips:
-                    return d, 'ips', rc, ips
-                wrc, wips, _, _ = await client.query(f'www.{d}', 1, s1)
+                    return d, 'ips', ips
+
+                wrc4, wips4, _ = await client.query(f'www.{d}', 1, s1)
+                wrc6, wips6, _ = await client.query(f'www.{d}', 28, s1)
+                wips = list(dict.fromkeys(wips4 + wips6))
                 if wips:
-                    return d, 'ips', wrc, wips
-                if rc == 3 and wrc in (3, 0):
-                    rc2, ips2, _, _ = await client.query(d, 1, s2)
+                    return d, 'ips', wips
+
+                if rc4 == 3 and wrc4 in (3, 0):
+                    rc2, ips2, _ = await client.query(d, 1, s2)
                     if ips2:
-                        return d, 'ips', rc2, ips2
+                        return d, 'ips', ips2
                     if rc2 == 3:
-                        return d, 'nxdomain', 3, []
-                    return d, 'transient', rc2, []
-                if rc in (-1, 2) or wrc in (-1, 2):
-                    return d, 'transient', rc, []
-                return d, 'nodata', rc, []
+                        return d, 'nxdomain', []
+                    return d, 'transient', []
+                if rc4 in (-1, 2) or wrc4 in (-1, 2) or rc6 in (-1, 2) or wrc6 in (-1, 2):
+                    return d, 'transient', []
+                return d, 'nodata', []
 
         rows = await asyncio.gather(*(resolve_one(i, d) for i, d in enumerate(domains)))
-        for d, kind, _, ips in rows:
-            if kind == 'transient':
-                verdicts[d] = 'transient_error'
+        for d, kind, ips in rows:
+            sid = service_identities.get(d, 'none')
+            if kind in ('transient', 'nodata'):
+                results[d] = {'verdict': 'transient_error', 'serviceIdentity': sid, 'serverLocation': 'unresolved', 'cdnStatus': 'none'}
             elif kind == 'nxdomain':
-                verdicts[d] = 'hard_nxdomain'
-            elif kind == 'nodata':
-                # Empty A/www A without NXDOMAIN can be transient or AAAA/NS-only; check transient bucket safely
-                verdicts[d] = 'transient_error'
+                results[d] = {'verdict': 'hard_nxdomain', 'serviceIdentity': sid, 'serverLocation': 'nxdomain', 'cdnStatus': 'none'}
             else:
-                ip_objs = [ipaddress.ip_address(x) for x in ips]
-                if any(not ip.is_global for ip in ip_objs):
-                    verdicts[d] = 'hard_foreign_or_sinkhole'
-                elif all(in_ir(x) for x in ips):
-                    verdicts[d] = 'pass_ir_ip'
-                else:
-                    non_ir_candidates[d] = ips
-                    for x in ips:
-                        if not in_ir(x) and ':' not in x:
-                            unique_non_ir_ips.add(x)
+                resolved_ips_map[d] = ips
+                # Query Team Cymru ASN for all non-IR-range IPs AND any IR-range IP when identity is not registry_mirror (to detect Iranian CDN)
+                for x in ips:
+                    if not in_ir(x) or sid != 'registry_mirror':
+                        if ipaddress.ip_address(x).is_global:
+                            unique_ips_for_asn.add(x)
 
-        # BGP Origin ASN lookup for non-IR-RIR global IPs
         ip_to_asns: dict[str, set[str]] = {}
-        if ir_asns and unique_non_ir_ips:
+        if unique_ips_for_asn:
             async def lookup_asn(idx: int, ip_str: str):
                 async with sem:
-                    rev = '.'.join(reversed(ip_str.split('.')))
-                    _, _, txts, _ = await client.query(f'{rev}.origin.asn.cymru.com', 16, RESOLVERS[idx % 4])
+                    ip = ipaddress.ip_address(ip_str)
+                    if ip.version == 4:
+                        rev = '.'.join(reversed(ip_str.split('.')))
+                        qname = f'{rev}.origin.asn.cymru.com'
+                    else:
+                        nibbles = '.'.join(reversed(ip.exploded.replace(':', '')))
+                        qname = f'{nibbles}.origin6.asn.cymru.com'
+                    _, _, txts = await client.query(qname, 16, RESOLVERS[idx % 4])
                     asns = set()
                     for t in txts:
                         for tok in t.split('|')[0].strip().split():
@@ -409,32 +501,15 @@ async def probe_domains_live(
                                 asns.add(tok)
                     ip_to_asns[ip_str] = asns
 
-            await asyncio.gather(*(lookup_asn(i, ip) for i, ip in enumerate(sorted(unique_non_ir_ips))))
+            await asyncio.gather(*(lookup_asn(i, ip) for i, ip in enumerate(sorted(unique_ips_for_asn))))
 
-        need_ns: list[str] = []
-        for d, ips in non_ir_candidates.items():
-            if ir_asns and all(in_ir(x) or bool(ip_to_asns.get(x, set()) & ir_asns) for x in ips):
-                verdicts[d] = 'pass_ir_bgp_asn'
-            elif d in ir_ns_eligible:
-                need_ns.append(d)
-            else:
-                verdicts[d] = 'hard_foreign_or_sinkhole'
-
-        if need_ns:
-            async def check_ns(idx: int, d: str):
-                async with sem:
-                    rc, _, _, nss = await client.query(d, 2, RESOLVERS[idx % 4])
-                    if nss and all(any(ns == s.lstrip('.') or ns.endswith(s) for s in IRANIAN_CDN_OR_HOST_NS_SUFFIXES) for ns in nss):
-                        return d, 'pass_ir_ns'
-                    if rc in (-1, 2):
-                        return d, 'transient_error'
-                    return d, 'hard_foreign_or_sinkhole'
-
-            for d, v in await asyncio.gather(*(check_ns(i, d) for i, d in enumerate(need_ns))):
-                verdicts[d] = v
+        for d, ips in resolved_ips_map.items():
+            sid = service_identities.get(d, 'none')
+            verdict, loc, cdn = evaluate_network_signals(ips, ip_to_asns, in_ir, ir_asns, sid)
+            results[d] = {'verdict': verdict, 'serviceIdentity': sid, 'serverLocation': loc, 'cdnStatus': cdn}
     finally:
         transport.close()
-    return verdicts
+    return results
 
 
 # ---------- Upstream Refreshers (RIPEstat, v2fly, PSL, MIT Mirrors) ----------
@@ -580,9 +655,7 @@ def fetch_public_suffixes() -> tuple[set[str], dict[str, Any]]:
 
 
 def fetch_discovery_mirror_candidates(exclusions: set[str], psl: set[str]) -> tuple[dict[str, set[str]], list[dict[str, Any]], dict[str, str]]:
-    """Fetch licensed MIT Iranian registry mirrors pinned to immutable 40-hex commit SHAs.
-    Optional per-mirror failure is logged and tolerated without aborting healthy sources.
-    """
+    """Fetch licensed MIT Iranian registry mirrors pinned to immutable 40-hex commit SHAs."""
     cand_sources: dict[str, set[str]] = {}
     mirror_status: list[dict[str, Any]] = []
     pinned_urls: dict[str, str] = {}
@@ -616,41 +689,68 @@ def fetch_discovery_mirror_candidates(exclusions: set[str], psl: set[str]) -> tu
     return cand_sources, mirror_status, pinned_urls
 
 
-# ---------- Quarantine / Retry / Automatic Recovery State Machine ----------
+# ---------- Unified Contradiction-Free Quarantine / Retry / Recovery State Machine ----------
+
+def _extract_verdict(val: str | dict[str, str]) -> tuple[str, dict[str, str]]:
+    if isinstance(val, dict):
+        return str(val['verdict']), val
+    return str(val), {'verdict': str(val)}
+
 
 def apply_revalidation_state_machine(
     domains_doc: dict[str, Any],
     health_state: dict[str, Any],
-    verdicts: dict[str, str],
+    verdicts: dict[str, str | dict[str, str]],
     candidate_sources: dict[str, list[str]],
     today: dt.date,
     exclusions: set[str],
     psl: set[str],
     bootmortis_tail: set[str] | None = None,
+    rotation_meta: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
-    """Pure state-machine transition function (fully unit-testable without network).
+    """Unified, contradiction-free state machine across revalidated, bootmortis-only, quarantined, and retired paths.
 
-    Guarantees:
-    - Never fabricates or extends verifiedAt on transient errors or quarantined domains.
-    - Retains transient-error active domains under their ORIGINAL verifiedAt until
-      MAX_TRANSIENT_STRIKES or 90-day TTL expiry.
-    - Automatically recovers quarantined/retired domains as soon as live corroboration passes.
-    - Aborts fail-closed on >25% transient error rate (runner DNS outage) or >40% active drop.
+    Hard invariants:
+    - ZERO domains in `quarantine_suspect` or `retired` may appear in ANY active `routingLists` group.
+    - `quarantine_transient` preserves ORIGINAL unextended `verifiedAt` (never fabricates freshness)
+      and automatically expires fail-safe after MAX_ROUTING_LIST_AGE_DAYS (90d) or MAX_TRANSIENT_STRIKES (3).
+    - `hard_nxdomain` uses identical 2-strike policy across ALL paths (Strike 1 -> quarantine_suspect
+      exiting active immediately; Strike 2 -> retired; automatic recovery if IR-corroborated again).
+    - `hard_foreign_or_sinkhole` exits active immediately across ALL paths (including bootmortis-only)
+      and stays in quarantine_suspect for up to 3 cycles for recovery before retiring.
+    - `pass_ir_ns` is NOT accepted as an admission verdict.
     """
     today_str = today.isoformat()
     entries: dict[str, dict[str, Any]] = {
         d: dict(meta) for d, meta in health_state.get('domains', {}).items()
     }
 
-    # Seed existing active revalidated domains into state if not yet tracked
+    # Seed existing active revalidated AND bootmortis-only domains into unified state tracking
+    bm_origin_dates: dict[str, str] = {}
+    bm_origin_sources: dict[str, list[str]] = {}
     for grp in domains_doc.get('routingLists', []):
         srcs = grp.get('sources', [])
+        g_ver = str(grp.get('verifiedAt', today_str))
         if any(s.startswith('https://stat.ripe.net/') for s in srcs):
-            g_ver = str(grp.get('verifiedAt', today_str))
             for d in grp.get('domains', []):
                 if d not in entries:
                     entries[d] = {
                         'state': 'active',
+                        'origin': 'revalidated',
+                        'lastVerifiedAt': g_ver,
+                        'transientStrikes': 0,
+                        'hardStrikes': 0,
+                        'quarantineCycles': 0,
+                        'sources': sorted(set(srcs)),
+                    }
+        elif srcs and all('bootmortis/iran-hosted-domains' in s for s in srcs):
+            for d in grp.get('domains', []) + grp.get('exactDomains', []):
+                bm_origin_dates[d] = g_ver
+                bm_origin_sources[d] = sorted(set(srcs))
+                if d not in entries:
+                    entries[d] = {
+                        'state': 'active',
+                        'origin': 'bootmortis',
                         'lastVerifiedAt': g_ver,
                         'transientStrikes': 0,
                         'hardStrikes': 0,
@@ -658,12 +758,11 @@ def apply_revalidation_state_machine(
                         'sources': sorted(set(srcs)),
                     }
 
-    # Runner DNS outage guard: measure transient failure rate on already-active domains
-    # (or all probed domains if none active yet) so dead discovery candidates don't skew it.
+    # Runner DNS outage guard measured on already-active revalidated domains
     total_probed = len(verdicts)
-    active_probed = [d for d in verdicts if d in entries and entries[d].get('state') == 'active']
+    active_probed = [d for d in verdicts if d in entries and entries[d].get('state') == 'active' and entries[d].get('origin', 'revalidated') == 'revalidated']
     outage_cohort = active_probed if len(active_probed) >= 50 else list(verdicts.keys())
-    transient_in_cohort = sum(1 for d in outage_cohort if verdicts[d] == 'transient_error')
+    transient_in_cohort = sum(1 for d in outage_cohort if _extract_verdict(verdicts[d])[0] == 'transient_error')
     if len(outage_cohort) >= 50 and (transient_in_cohort / len(outage_cohort)) > MAX_RUNNER_TRANSIENT_RATIO:
         raise RuntimeError(
             f'Runner DNS outage suspected: {transient_in_cohort}/{len(outage_cohort)} ({transient_in_cohort/len(outage_cohort)*100:.1f}%) '
@@ -674,14 +773,14 @@ def apply_revalidation_state_machine(
         'probed': total_probed,
         'passedIrIp': 0,
         'passedIrBgpAsn': 0,
-        'passedIrNs': 0,
+        'rejectedIrNsOrForeign': 0,
         'discoveredNew': 0,
         'recoveredFromQuarantine': 0,
         'quarantinedTransient': 0,
         'quarantinedSuspect': 0,
         'retiredStaleOrDead': 0,
         'bootmortisTailPromoted': 0,
-        'bootmortisTailDeadPruned': 0,
+        'bootmortisTailRemoved': 0,
     }
 
     prev_active_count = sum(
@@ -689,11 +788,10 @@ def apply_revalidation_state_machine(
         for g in domains_doc.get('routingLists', [])
     )
 
-    bm_set = set(bootmortis_tail or set())
-    bm_promoted: set[str] = set()
-    bm_dead_pruned: set[str] = set()
+    bm_set = set(bootmortis_tail or set()) | set(bm_origin_dates.keys())
 
-    for dom, verdict in sorted(verdicts.items()):
+    for dom, raw_verdict in sorted(verdicts.items()):
+        verdict, detail = _extract_verdict(raw_verdict)
         if dom in psl or is_global_blocked(dom) or any(s in exclusions for s in domain_suffixes(dom)):
             if dom in entries:
                 entries[dom]['state'] = 'retired'
@@ -701,55 +799,45 @@ def apply_revalidation_state_machine(
             continue
 
         prev = entries.get(dom)
-        was_quarantined = prev is not None and prev.get('state') in ('quarantine_transient', 'quarantine_suspect', 'retired')
-        srcs = sorted(set((prev.get('sources') if prev else None) or candidate_sources.get(dom) or [RIPE_URL]))
-        if RIPE_URL not in srcs:
-            srcs.append(RIPE_URL)
-            srcs = sorted(set(srcs))
+        was_quarantined_or_retired = prev is not None and prev.get('state') in ('quarantine_transient', 'quarantine_suspect', 'retired')
+        prev_origin = (prev.get('origin') if prev else None) or ('bootmortis' if dom in bm_set else 'revalidated')
 
-        if verdict in ('pass_ir_ip', 'pass_ir_bgp_asn', 'pass_ir_ns'):
+        cand_srcs = list(candidate_sources.get(dom) or [])
+        prev_srcs = list(prev.get('sources') or []) if prev else []
+        merged_srcs = sorted(set(prev_srcs + cand_srcs))
+
+        # Strictly ONLY pass_ir_ip and pass_ir_bgp_asn are valid admission verdicts (pass_ir_ns is rejected!)
+        if verdict in ('pass_ir_ip', 'pass_ir_bgp_asn'):
+            reval_srcs = sorted(set(merged_srcs + [RIPE_URL]))
             if verdict == 'pass_ir_ip':
                 stats['passedIrIp'] += 1
-            elif verdict == 'pass_ir_bgp_asn':
-                stats['passedIrBgpAsn'] += 1
             else:
-                stats['passedIrNs'] += 1
+                stats['passedIrBgpAsn'] += 1
 
             if prev is None:
                 stats['discoveredNew'] += 1
-            elif was_quarantined:
+            elif was_quarantined_or_retired:
                 stats['recoveredFromQuarantine'] += 1
-            if dom in bm_set:
-                bm_promoted.add(dom)
+            if prev_origin == 'bootmortis' or dom in bm_set:
                 stats['bootmortisTailPromoted'] += 1
 
             entries[dom] = {
                 'state': 'active',
+                'origin': 'revalidated',
                 'lastVerifiedAt': today_str,
                 'transientStrikes': 0,
                 'hardStrikes': 0,
                 'quarantineCycles': 0,
                 'lastVerdict': verdict,
-                'sources': srcs,
+                'serviceIdentity': detail.get('serviceIdentity', 'registry_mirror' if has_registry_mirror_source(reval_srcs) else 'bootmortis_list'),
+                'serverLocation': detail.get('serverLocation', 'ir_ripe_ip' if verdict == 'pass_ir_ip' else 'ir_bgp_origin_asn'),
+                'cdnStatus': detail.get('cdnStatus', 'none'),
+                'sources': reval_srcs,
             }
             continue
 
-        # Handle non-passing verdicts for bootmortis-only tail candidates
+        # Never admit unknown brand-new discovery candidates that failed verification
         if prev is None:
-            if dom in bm_set and verdict in ('hard_nxdomain', 'hard_foreign_or_sinkhole'):
-                # Track confirmed dead/sinkhole bootmortis tail in quarantine_suspect for potential recovery
-                entries[dom] = {
-                    'state': 'quarantine_suspect',
-                    'lastVerifiedAt': None,
-                    'transientStrikes': 0,
-                    'hardStrikes': 1,
-                    'quarantineCycles': 1,
-                    'lastVerdict': verdict,
-                    'sources': srcs,
-                }
-                if verdict == 'hard_nxdomain':
-                    bm_dead_pruned.add(dom)
-                    stats['bootmortisTailDeadPruned'] += 1
             continue
 
         orig_ver_str = prev.get('lastVerifiedAt')
@@ -758,77 +846,94 @@ def apply_revalidation_state_machine(
         if verdict == 'transient_error':
             strikes = int(prev.get('transientStrikes', 0)) + 1
             if prev.get('state') in ('active', 'quarantine_transient') and strikes < MAX_TRANSIENT_STRIKES and 0 <= age_days <= MAX_ROUTING_LIST_AGE_DAYS:
-                # Preserve ORIGINAL verifiedAt (zero synthetic freshness!)
+                # Preserve ORIGINAL verifiedAt & origin (zero synthetic freshness, zero premature deletion!)
                 entries[dom] = {
                     **prev,
+                    'origin': prev_origin,
                     'state': 'quarantine_transient',
                     'transientStrikes': strikes,
                     'quarantineCycles': int(prev.get('quarantineCycles', 0)) + 1,
                     'lastVerdict': verdict,
-                    'sources': srcs,
+                    'serverLocation': detail.get('serverLocation', 'unresolved'),
+                    'cdnStatus': detail.get('cdnStatus', 'none'),
+                    'sources': merged_srcs or prev_srcs,
                 }
                 stats['quarantinedTransient'] += 1
             else:
                 entries[dom] = {
                     **prev,
+                    'origin': prev_origin,
                     'state': 'retired',
                     'transientStrikes': strikes,
                     'lastVerdict': 'transient_expired',
-                    'sources': srcs,
+                    'sources': merged_srcs or prev_srcs,
                 }
                 stats['retiredStaleOrDead'] += 1
+                if prev_origin == 'bootmortis':
+                    stats['bootmortisTailRemoved'] += 1
         elif verdict == 'hard_nxdomain':
             h_strikes = int(prev.get('hardStrikes', 0)) + 1
             q_cycles = int(prev.get('quarantineCycles', 0)) + 1
             if h_strikes < MAX_NXDOMAIN_STRIKES and q_cycles <= MAX_QUARANTINE_RECOVERY_CYCLES:
                 entries[dom] = {
                     **prev,
+                    'origin': prev_origin,
                     'state': 'quarantine_suspect',
                     'hardStrikes': h_strikes,
                     'quarantineCycles': q_cycles,
                     'lastVerdict': verdict,
-                    'sources': srcs,
+                    'serverLocation': 'nxdomain',
+                    'cdnStatus': 'none',
+                    'sources': merged_srcs or prev_srcs,
                 }
                 stats['quarantinedSuspect'] += 1
             else:
                 entries[dom] = {
                     **prev,
+                    'origin': prev_origin,
                     'state': 'retired',
                     'hardStrikes': h_strikes,
                     'quarantineCycles': q_cycles,
                     'lastVerdict': verdict,
-                    'sources': srcs,
+                    'serverLocation': 'nxdomain',
+                    'cdnStatus': 'none',
+                    'sources': merged_srcs or prev_srcs,
                 }
                 stats['retiredStaleOrDead'] += 1
+            if prev_origin == 'bootmortis':
+                stats['bootmortisTailRemoved'] += 1
         else:
-            # hard_foreign_or_sinkhole: exit active immediately for safety, hold in quarantine_suspect for recovery
+            # hard_foreign_or_sinkhole (or disallowed pass_ir_ns): exit active immediately across ALL paths!
+            stats['rejectedIrNsOrForeign'] += 1
             h_strikes = int(prev.get('hardStrikes', 0)) + 1
             q_cycles = int(prev.get('quarantineCycles', 0)) + 1
             new_state = 'quarantine_suspect' if q_cycles <= MAX_QUARANTINE_RECOVERY_CYCLES else 'retired'
             entries[dom] = {
                 **prev,
+                'origin': prev_origin,
                 'state': new_state,
                 'hardStrikes': h_strikes,
                 'quarantineCycles': q_cycles,
-                'lastVerdict': verdict,
-                'sources': srcs,
+                'lastVerdict': 'hard_foreign_or_sinkhole',
+                'serverLocation': detail.get('serverLocation', 'foreign_ip'),
+                'cdnStatus': detail.get('cdnStatus', 'none'),
+                'sources': merged_srcs or prev_srcs,
             }
             if new_state == 'quarantine_suspect':
                 stats['quarantinedSuspect'] += 1
             else:
                 stats['retiredStaleOrDead'] += 1
+            if prev_origin == 'bootmortis':
+                stats['bootmortisTailRemoved'] += 1
 
-    # Rebuild routingLists cleanly with strict client schema parity:
-    # - Exclude curated records & aliases (client rejects duplicate domain across records and routingLists)
-    # - Keep only SHA-pinned allowed source URLs (replace any legacy /main/ mirror URLs)
-    # - Deduplicate strictly across all routingLists groups
+    # Rebuild routingLists with ZERO contradictions against entries:
     curated_reserved: set[str] = {
         str(r['domain']).lower() for r in domains_doc.get('records', []) if isinstance(r, dict) and r.get('domain')
     } | {
         str(a['domain']).lower() for a in domains_doc.get('aliases', []) if isinstance(a, dict) and a.get('domain')
     }
 
-    def sanitize_sources(raw_srcs: list[str], fallback_srcs: list[str] | None = None) -> list[str]:
+    def sanitize_reval_sources(raw_srcs: list[str], fallback_srcs: list[str] | None = None) -> list[str]:
         valid = [s for s in raw_srcs if any(p.match(s) for p in ALLOWED_ROUTING_SOURCE_PATTERNS)]
         if fallback_srcs:
             for s in fallback_srcs:
@@ -840,22 +945,26 @@ def apply_revalidation_state_machine(
             any(tok in s for tok in ('/ito-gov-mirror/', '/enamad-mirror/', '/iwmf.ir-Mirror/', '/bootmortis/iran-hosted-domains/'))
             for s in valid
         )
-        if not has_discovery:
-            return []
-        return sorted(set(valid))
+        return sorted(set(valid)) if has_discovery else []
 
     new_routing_lists: list[dict[str, Any]] = []
     reval_active_domains: set[str] = set()
     grouped_reval: dict[tuple[tuple[str, ...], str], list[str]] = {}
+    blocked_by_health: set[str] = {
+        d for d, m in entries.items()
+        if m.get('state') in ('quarantine_suspect', 'retired')
+    }
 
     for dom, meta in entries.items():
         if dom in curated_reserved or dom in psl or is_global_blocked(dom):
+            continue
+        if meta.get('origin', 'revalidated') != 'revalidated':
             continue
         if meta['state'] in ('active', 'quarantine_transient') and meta.get('lastVerifiedAt'):
             v_str = str(meta['lastVerifiedAt'])
             age = (today - dt.date.fromisoformat(v_str)).days
             if 0 <= age <= MAX_ROUTING_LIST_AGE_DAYS:
-                clean_srcs = sanitize_sources(list(meta.get('sources', [])), candidate_sources.get(dom))
+                clean_srcs = sanitize_reval_sources(list(meta.get('sources', [])), candidate_sources.get(dom))
                 if not clean_srcs:
                     continue
                 meta['sources'] = clean_srcs
@@ -872,11 +981,8 @@ def apply_revalidation_state_machine(
             'exactDomains': [],
         })
 
-    # Keep non-stat.ripe.net groups (v2fly, bootmortis-only tail) without overlapping curated/reval/earlier groups
-    max_prune = int(prev_active_count * MAX_BOOTMORTIS_DEAD_PRUNE_RATIO) if prev_active_count >= 1000 else len(bm_dead_pruned)
-    pruned_allowed = set(sorted(bm_dead_pruned)[:max_prune])
+    # Keep non-stat.ripe.net groups (v2fly, remaining healthy/transient bootmortis-only) with ZERO overlap with blocked_by_health
     seen_all: set[str] = set(curated_reserved) | set(reval_active_domains)
-
     for grp in domains_doc.get('routingLists', []):
         srcs = grp.get('sources', [])
         if any(s.startswith('https://stat.ripe.net/') for s in srcs):
@@ -888,7 +994,7 @@ def apply_revalidation_state_machine(
                 continue
             if any(s in exclusions for s in domain_suffixes(d)):
                 continue
-            if is_bm_only and d in pruned_allowed:
+            if is_bm_only and d in blocked_by_health:
                 continue
             seen_all.add(d)
             kept_doms.append(d)
@@ -898,7 +1004,7 @@ def apply_revalidation_state_machine(
                 continue
             if any(s in exclusions for s in domain_suffixes(d)):
                 continue
-            if is_bm_only and d in pruned_allowed:
+            if is_bm_only and d in blocked_by_health:
                 continue
             seen_all.add(d)
             kept_exact.append(d)
@@ -924,7 +1030,6 @@ def apply_revalidation_state_machine(
     updated_doc['generatedAt'] = now_iso
     updated_doc['dataVersion'] = today_str.replace('-', '.')
 
-    # Update fuji-revalidated source entry timestamp honestly
     new_sources = []
     seen_reval_src = False
     for s in updated_doc.get('sources', []):
@@ -943,9 +1048,10 @@ def apply_revalidation_state_machine(
         })
     updated_doc['sources'] = new_sources
 
-    next_health = {
+    next_health: dict[str, Any] = {
         'version': 1,
         'updatedAt': now_iso,
+        'rotation': rotation_meta or health_state.get('rotation', {}),
         'summary': {
             'active': sum(1 for m in entries.values() if m['state'] == 'active'),
             'quarantineTransient': sum(1 for m in entries.values() if m['state'] == 'quarantine_transient'),
@@ -956,12 +1062,10 @@ def apply_revalidation_state_machine(
     }
     stats['previousRoutingListDomains'] = prev_active_count
     stats['newRoutingListDomains'] = new_active_count
-    stats['bootmortisTailDeadPrunedApplied'] = len(pruned_allowed)
     return updated_doc, next_health, stats
 
 
 def update_v2fly_group(domains_doc: dict[str, Any], v2fly_info: dict[str, Any], psl: set[str]) -> bool:
-    """Update the v2fly routing list group with real commit SHA & date, discovering new v2fly domains."""
     reval_or_curated: set[str] = {r['domain'] for r in domains_doc.get('records', [])} | {a['domain'] for a in domains_doc.get('aliases', [])}
     for grp in domains_doc.get('routingLists', []):
         if any(s.startswith('https://stat.ripe.net/') for s in grp.get('sources', [])):
@@ -1005,7 +1109,6 @@ def update_v2fly_group(domains_doc: dict[str, Any], v2fly_info: dict[str, Any], 
     if not replaced:
         new_sources.insert(0, v2_entry)
     domains_doc['sources'] = new_sources
-    # Merge v2fly ads exclusions into withheldDomains
     withheld = set(domains_doc.get('withheldDomains', [])) | set(v2fly_info['exclusions'])
     domains_doc['withheldDomains'] = sorted(d for d in withheld if d)
     domains_doc['updatedAt'] = max(str(domains_doc.get('updatedAt') or ''), v2fly_info['updatedAt'])
@@ -1014,7 +1117,12 @@ def update_v2fly_group(domains_doc: dict[str, Any], v2fly_info: dict[str, Any], 
     return True
 
 
-def validate_domains_and_ip(domains: dict[str, Any], ip_ranges: dict[str, Any], today: dt.date | None = None) -> dict[str, Any]:
+def validate_domains_and_ip(
+    domains: dict[str, Any],
+    ip_ranges: dict[str, Any],
+    today: dt.date | None = None,
+    health_state: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     today = today or utc_now().date()
     if domains.get('version') != 1 or ip_ranges.get('version') != 1:
         raise RuntimeError('Unexpected dataset schema version')
@@ -1024,6 +1132,11 @@ def validate_domains_and_ip(domains: dict[str, Any], ip_ranges: dict[str, Any], 
         if not d or d in seen_domains:
             raise RuntimeError(f'Duplicate or invalid curated record domain: {d}')
         seen_domains.add(d)
+
+    disallowed_health = {
+        d for d, m in (health_state or {}).get('domains', {}).items()
+        if m.get('state') in ('quarantine_suspect', 'retired')
+    }
 
     active_routing_doms = 0
     for grp in domains.get('routingLists', []):
@@ -1052,6 +1165,8 @@ def validate_domains_and_ip(domains: dict[str, Any], ip_ranges: dict[str, Any], 
                 raise RuntimeError(f'Global domain smuggled into routing list: {d}')
             if d in seen_domains:
                 raise RuntimeError(f'Duplicate domain across records/routingLists: {d}')
+            if d in disallowed_health and not any('/v2fly/' in s for s in srcs):
+                raise RuntimeError(f'State contradiction: {d} is quarantine_suspect/retired in health state yet present in active routingLists')
             seen_domains.add(d)
     if active_routing_doms < 1000:
         raise RuntimeError(f'Active routing domain count dangerously low ({active_routing_doms})')
@@ -1107,7 +1222,6 @@ def main(argv: list[str] | None = None) -> int:
             cand_sources_sets, mirror_status, pinned_mirror_urls = fetch_discovery_mirror_candidates(exclusions, psl)
             report['discoveryMirrors'] = mirror_status
 
-            # Normalize any legacy unpinned /main/ mirror URLs in prior health_state to current pinned SHAs
             for meta in health_state.get('domains', {}).values():
                 if isinstance(meta.get('sources'), list):
                     fixed = []
@@ -1120,7 +1234,6 @@ def main(argv: list[str] | None = None) -> int:
                         fixed.append(replaced_url)
                     meta['sources'] = sorted(set(fixed))
 
-            # Collect all targets: active revalidated + quarantined + retired (recovery probe) + bootmortis tail + newly discovered MIT mirror candidates
             existing_reval: set[str] = set()
             bm_tail: set[str] = set()
             for grp in domains_doc.get('routingLists', []):
@@ -1134,22 +1247,49 @@ def main(argv: list[str] | None = None) -> int:
                 d for d, m in health_state.get('domains', {}).items()
                 if m.get('state') in ('active', 'quarantine_transient', 'quarantine_suspect')
             }
-            # Also sample up to 1,500 retired domains per cycle for automatic long-tail revival
+
+            # Starvation-proof round-robin rotation across retired pool AND discovery mirror pool
+            prev_rot = health_state.get('rotation', {}) if isinstance(health_state.get('rotation'), dict) else {}
             retired_pool = sorted(d for d, m in health_state.get('domains', {}).items() if m.get('state') == 'retired')
-            retired_probe = set(retired_pool[:1500])
-
-            # Cap brand-new mirror candidates per run so runtime stays predictable on GitHub Actions
+            retired_batch, next_ret_cursor, ret_wrapped = select_rotation_batch(
+                retired_pool, prev_rot.get('retiredCursorDomain'), RETIRED_ROTATION_BATCH_SIZE
+            )
             known_all = existing_reval | quarantined_or_tracked | bm_tail
-            new_mirror_cands = sorted(set(cand_sources_sets.keys()) - known_all)[:5000]
-            all_targets = sorted(existing_reval | quarantined_or_tracked | bm_tail | retired_probe | set(new_mirror_cands))
+            new_mirror_pool = sorted(set(cand_sources_sets.keys()) - known_all)
+            disc_batch, next_disc_cursor, disc_wrapped = select_rotation_batch(
+                new_mirror_pool, prev_rot.get('discoveryCursorDomain'), DISCOVERY_ROTATION_BATCH_SIZE
+            )
+            rotation_meta = {
+                'retiredCursorDomain': next_ret_cursor,
+                'retiredPoolSize': len(retired_pool),
+                'retiredBatchSize': len(retired_batch),
+                'retiredFullCyclesCompleted': int(prev_rot.get('retiredFullCyclesCompleted', 0)) + (1 if ret_wrapped else 0),
+                'discoveryCursorDomain': next_disc_cursor,
+                'discoveryPoolSize': len(new_mirror_pool),
+                'discoveryBatchSize': len(disc_batch),
+                'discoveryFullCyclesCompleted': int(prev_rot.get('discoveryFullCyclesCompleted', 0)) + (1 if disc_wrapped else 0),
+            }
+            report['rotation'] = rotation_meta
 
-            ir_ns_eligible = existing_reval | bm_tail | set(cand_sources_sets.keys())
+            all_targets = sorted(existing_reval | quarantined_or_tracked | bm_tail | set(retired_batch) | set(disc_batch))
+
+            # Build strict serviceIdentity map separating registry_mirror vs bootmortis_list vs none
             candidate_sources = {d: sorted(s) for d, s in cand_sources_sets.items()}
-            for d in bm_tail:
-                candidate_sources.setdefault(d, ['https://github.com/bootmortis/iran-hosted-domains/releases/download/202610230802/clash_rules_other.txt'])
+            service_identities: dict[str, str] = {}
+            for d in all_targets:
+                prev_srcs = health_state.get('domains', {}).get(d, {}).get('sources', [])
+                cand_srcs = candidate_sources.get(d, [])
+                combined = list(prev_srcs) + list(cand_srcs)
+                if has_registry_mirror_source(combined):
+                    service_identities[d] = 'registry_mirror'
+                elif d in bm_tail or any('/bootmortis/iran-hosted-domains/' in s for s in combined):
+                    service_identities[d] = 'bootmortis_list'
+                    candidate_sources.setdefault(d, ['https://github.com/bootmortis/iran-hosted-domains/releases/download/202610230802/clash_rules_other.txt'])
+                else:
+                    service_identities[d] = 'none'
 
             verdicts = asyncio.run(
-                probe_domains_live(all_targets, ip_snap, ir_asns, ir_ns_eligible, concurrency=args.concurrency)
+                probe_domains_live(all_targets, ip_snap, ir_asns, service_identities, concurrency=args.concurrency)
             )
             domains_doc, health_state, reval_stats = apply_revalidation_state_machine(
                 domains_doc=domains_doc,
@@ -1160,19 +1300,19 @@ def main(argv: list[str] | None = None) -> int:
                 exclusions=exclusions,
                 psl=psl,
                 bootmortis_tail=bm_tail,
+                rotation_meta=rotation_meta,
             )
             report['revalidation'] = reval_stats
             changed = True
 
-        # Validate candidate payloads BEFORE atomic write
-        val_summary = validate_domains_and_ip(domains_doc, ip_snap)
+        val_summary = validate_domains_and_ip(domains_doc, ip_snap, health_state=health_state if args.revalidate_domains else None)
         report['validation'] = val_summary
         if changed:
             atomic_write_json(domains_path, domains_doc, compact=True)
             if args.revalidate_domains:
                 atomic_write_json(HEALTH_STATE_PATH, health_state, compact=True)
     else:
-        report['validation'] = validate_domains_and_ip(domains_doc, ip_snap)
+        report['validation'] = validate_domains_and_ip(domains_doc, ip_snap, health_state=health_state if HEALTH_STATE_PATH.is_file() else None)
 
     report['changed'] = changed
     report['elapsedSeconds'] = round(time.perf_counter() - t0, 2)

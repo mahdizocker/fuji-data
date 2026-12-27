@@ -126,7 +126,7 @@ jobs:
               print(f"- **Updater Elapsed:** `{r.get('elapsedSeconds')}s` | **Changed:** `{r.get('changed')}`")
               if 'revalidation' in r:
                   rv = r['revalidation']
-                  print(f"- **Revalidation:** probed=`{rv['probed']:,}`, IR-IP=`{rv['passedIrIp']:,}`, BGP-ASN=`{rv['passedIrBgpAsn']:,}`, IR-NS=`{rv['passedIrNs']:,}`, discovered=`{rv['discoveredNew']:,}`, recovered=`{rv['recoveredFromQuarantine']:,}`, quarantineTransient=`{rv['quarantinedTransient']:,}`, quarantineSuspect=`{rv['quarantinedSuspect']:,}`, retired=`{rv['retiredStaleOrDead']:,}`")
+                  print(f"- **Revalidation:** probed=`{rv['probed']:,}`, IR-IP=`{rv['passedIrIp']:,}`, BGP-ASN=`{rv['passedIrBgpAsn']:,}`, rejectedForeignOrNs=`{rv['rejectedIrNsOrForeign']:,}`, discovered=`{rv['discoveredNew']:,}`, recovered=`{rv['recoveredFromQuarantine']:,}`, quarantineTransient=`{rv['quarantinedTransient']:,}`, quarantineSuspect=`{rv['quarantinedSuspect']:,}`, retired=`{rv['retiredStaleOrDead']:,}`")
           PY
 
       - name: Alert owner via GitHub Issue on workflow failure
@@ -134,23 +134,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          gh label create "automation-alert" --color "d93f0b" --description "Automated fuji-data pipeline failure alert" --force || true
-          OPEN_NUM="$(gh issue list --label "automation-alert" --state open --limit 1 --json number --jq '.[0].number // empty')"
-          BODY="Autonomous update workflow failed (last known-good \`routing/iran/v1/\` release was preserved fail-closed). Inspect logs: ${RUN_URL}"
-          if [ -n "$OPEN_NUM" ]; then
-            gh issue comment "$OPEN_NUM" --body "$BODY"
-          else
-            gh issue create --title "Fuji Data autonomous update failure alert" --label "automation-alert" --body "$BODY"
-          fi
+        run: python3 scripts/manage_alert.py --action alert --run-url "$RUN_URL"
 
       - name: Auto-resolve open alert issue on recovery
         if: success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          OPEN_NUM="$(gh issue list --label "automation-alert" --state open --limit 1 --json number --jq '.[0].number // empty')"
-          if [ -n "$OPEN_NUM" ]; then
-            gh issue close "$OPEN_NUM" --comment "Resolved automatically by successful run: ${RUN_URL}"
-          fi
+        run: python3 scripts/manage_alert.py --action resolve --run-url "$RUN_URL"
