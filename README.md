@@ -5,7 +5,7 @@ Shared, versioned, cryptographically signed static routing datasets for **Fuji P
 - **Zero authentication required** — public read-only HTTPS access via GitHub Raw (`raw.githubusercontent.com`).
 - **Zero executable code** — strictly static JSON payloads, detached cryptographic signatures, and SHA-256 checksums.
 - **Zero telemetry** — clients fetch static manifests only; no browsing history, domains, or identifiers are ever sent.
-- **Extensible layout** — currently publishes Iranian domestic routing data (`routing/iran/v1/`); designed to host future namespaces such as `privacy/blocklists/v1/` without breaking existing clients.
+- **Extensible layout** — publishes Iranian domestic routing data (`routing/iran/v1/`) and privacy content-blocking filter lists (`privacy/filters/v1/`) independently without breaking existing clients.
 
 ## Published Datasets
 
@@ -18,6 +18,16 @@ Shared, versioned, cryptographically signed static routing datasets for **Fuji P
 | `domains.json` | Non-`.ir` Iranian domain catalog: curated records, verified `.ir` aliases, independently revalidated Iran-hosted domains, community routing lists, and conservative `withheldDomains` | `https://raw.githubusercontent.com/mahdizocker/fuji-data/main/routing/iran/v1/domains.json` |
 | `ip-ranges.json` | Compact public Iranian IPv4 & IPv6 ranges and CIDRs derived from RIPEstat Country Resource List (`IR`) | `https://raw.githubusercontent.com/mahdizocker/fuji-data/main/routing/iran/v1/ip-ranges.json` |
 | `CHECKSUMS.sha256` | Standard `sha256sum` file for CLI verification | `https://raw.githubusercontent.com/mahdizocker/fuji-data/main/routing/iran/v1/CHECKSUMS.sha256` |
+
+### `privacy/filters/v1/`
+
+| File | Description | URL |
+| --- | --- | --- |
+| `manifest.json` | Signed release metadata, monotonic `releaseSequence`, 90-day `expiresAt`, client compatibility (`fujiProxy`, `fujiVpn`), source provenance, and exact SHA-256 + byte lengths | `https://raw.githubusercontent.com/mahdizocker/fuji-data/main/privacy/filters/v1/manifest.json` |
+| `manifest.sig` | Detached `ECDSA-P256-SHA256` signature (IEEE P1363 64-byte `r\|\|s`, base64) over exact UTF-8 bytes of `manifest.json` | `https://raw.githubusercontent.com/mahdizocker/fuji-data/main/privacy/filters/v1/manifest.sig` |
+| `{ads,trackers,malware,social,cookie-banners,annoyances}.json` | Categorized, anti-FP-filtered static domain/path blocklists (zero executable code, `< 0.50 MB` total) | `https://raw.githubusercontent.com/mahdizocker/fuji-data/main/privacy/filters/v1/ads.json` |
+| `safeguards.json` | Protected payment gateways, CAPTCHA, OAuth/SSO, video CDN, and core platform exclusions | `https://raw.githubusercontent.com/mahdizocker/fuji-data/main/privacy/filters/v1/safeguards.json` |
+| `CHECKSUMS.sha256` | Standard `sha256sum` file for CLI verification | `https://raw.githubusercontent.com/mahdizocker/fuji-data/main/privacy/filters/v1/CHECKSUMS.sha256` |
 
 ## Current Release Snapshot
 
@@ -43,6 +53,7 @@ python3 scripts/sign_release.py verify \
 ## Documentation
 
 - [Data Format Specification](docs/DATA-FORMAT.md)
+- [Privacy Filter Lists Specification](docs/PRIVACY-FILTERS.md)
 - [Update Policy & Cadence](docs/UPDATE-POLICY.md)
 - [Security & Key Management](docs/SECURITY-AND-KEYS.md)
 - [Third-Party Licenses & Provenance](THIRD-PARTY-LICENSES.md)

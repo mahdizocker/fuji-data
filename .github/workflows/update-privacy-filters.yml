@@ -1,0 +1,138 @@
+name: Update Signed Privacy Filter Lists
+
+on:
+  schedule:
+    # Weekly refresh on Sundays at 04:00 UTC (independent from routing/iran/v1 at 03:00 UTC).
+    - cron: '0 4 * * 0'
+  workflow_dispatch:
+    inputs:
+      check_upstreams:
+        description: 'Fetch latest pinned MIT/MPL-2.0 upstream filter feeds'
+        type: boolean
+        default: true
+      force_sign:
+        description: 'Force new signed release sequence even if payloads are unchanged'
+        type: boolean
+        default: false
+
+# Least privilege: deny all ambient permissions by default; grant only what this job requires.
+permissions: {}
+
+concurrency:
+  group: fuji-data-privacy-filters
+  cancel-in-progress: false
+
+jobs:
+  update-and-sign-privacy-filters:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      issues: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install pinned wheel-only cryptography dependency
+        run: |
+          python3 -m pip install --quiet --only-binary=:all: cryptography==51.0.1
+
+      - name: Run pipeline unit tests before data mutation
+        run: python3 -m unittest discover -s scripts/tests -v
+
+      - name: Snapshot previous signed manifest for anti-replay check
+        run: |
+          if [ -f privacy/filters/v1/manifest.json ] && [ -f privacy/filters/v1/manifest.sig ]; then
+            cp privacy/filters/v1/manifest.json /tmp/prev-privacy-manifest.json
+          else
+            rm -f /tmp/prev-privacy-manifest.json
+          fi
+
+      - name: Run privacy filter list updater with anti-FP and anomaly guards
+        env:
+          INPUT_CHECK_UPSTREAMS: ${{ inputs.check_upstreams || 'true' }}
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          FLAGS="--check-upstreams"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_CHECK_UPSTREAMS" = "false" ]; then
+            FLAGS="--validate-only"
+          fi
+          echo "Running update_privacy_filters.py $FLAGS"
+          python3 scripts/update_privacy_filters.py $FLAGS
+
+      - name: Sign privacy/filters/v1 manifest if payloads changed or unsigned
+        env:
+          FUJI_DATA_SIGNING_PRIVATE_KEY: ${{ secrets.FUJI_DATA_SIGNING_PRIVATE_KEY }}
+          SIGNING_KEY_ID: fuji-data-prod-2026-v1
+          INPUT_FORCE_SIGN: ${{ inputs.force_sign || 'false' }}
+        run: |
+          if [ -z "$FUJI_DATA_SIGNING_PRIVATE_KEY" ]; then
+            echo "FUJI_DATA_SIGNING_PRIVATE_KEY secret is not configured; aborting."
+            exit 1
+          fi
+          FORCE_FLAG=""
+          if [ "$INPUT_FORCE_SIGN" = "true" ]; then
+            FORCE_FLAG="--force"
+          fi
+          python3 scripts/sign_privacy_release.py sign --repo-dir . --key-id "$SIGNING_KEY_ID" $FORCE_FLAG
+
+      - name: Verify signature, checksums, expiry, and anti-downgrade sequence before commit
+        run: |
+          python3 scripts/sign_privacy_release.py verify \
+            --repo-dir . \
+            --prev-manifest /tmp/prev-privacy-manifest.json \
+            --public-key-spki "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWhRfPi62nfm7gseCbs4RHTjnEitY1cFgAT6n35pGRvNFyI0tCE+sSsJwrobX5+cEcWK0Z/WQDYOlww2rTjWMDg=="
+          (cd privacy/filters/v1 && sha256sum -c CHECKSUMS.sha256)
+
+      - name: Commit and push only if verified privacy/filters/v1 changes exist
+        run: |
+          if [ -z "$(git status --porcelain privacy/filters/v1/ state/privacy-filters-report.json)" ]; then
+            echo "No verified privacy filter changes to publish."
+            exit 0
+          fi
+          git config user.name "fuji-data-bot"
+          git config user.email "fuji-data-bot@users.noreply.github.com"
+          SEQ="$(python3 -c "import json; print(json.load(open('privacy/filters/v1/manifest.json'))['releaseSequence'])")"
+          VER="$(python3 -c "import json; print(json.load(open('privacy/filters/v1/manifest.json'))['dataVersion'])")"
+          git add privacy/filters/v1/ state/privacy-filters-report.json
+          git commit -m "Update privacy/filters/v1 to $VER (sequence $SEQ)"
+          git push origin HEAD:main
+
+      - name: Write run metrics to GitHub Step Summary
+        if: always()
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          from pathlib import Path
+          print("## Fuji Data Privacy Filters Run Summary")
+          mf = Path('privacy/filters/v1/manifest.json')
+          if mf.is_file():
+              m = json.loads(mf.read_text())
+              c = m.get('coverage', {})
+              print(f"- **Release Sequence:** `{m['releaseSequence']}` | **Data Version:** `{m['dataVersion']}` | **Expires At:** `{m['expiresAt']}`")
+              print(f"- **Coverage:** total=`{c.get('totalDomains', 0):,}` domains (`{c.get('totalBytes', 0) / 1_000_000:.4f} MB`) | ads=`{c.get('ads', 0):,}` | trackers=`{c.get('trackers', 0):,}` | malware=`{c.get('malware', 0):,}` | social=`{c.get('social', 0):,}` | cmp=`{c.get('cookie-banners', 0):,}` | annoyances=`{c.get('annoyances', 0):,}`")
+          rep = Path('state/privacy-filters-report.json')
+          if rep.is_file():
+              r = json.loads(rep.read_text())
+              print(f"- **Updater Elapsed:** `{r.get('elapsedSeconds')}s` | **Changed:** `{r.get('changed')}`")
+          PY
+
+      - name: Alert owner via GitHub Issue on workflow failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 scripts/manage_alert.py --action alert --label privacy-filters-alert --run-url "$RUN_URL"
+
+      - name: Auto-resolve open privacy filter alert issue on recovery
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 scripts/manage_alert.py --action resolve --label privacy-filters-alert --run-url "$RUN_URL"
