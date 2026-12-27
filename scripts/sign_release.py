@@ -182,15 +182,16 @@ def cmd_sign(args: argparse.Namespace) -> int:
     }
     sig_bytes = (json.dumps(sig_obj, indent=2) + '\n').encode('utf-8')
 
-    (v1_dir / 'manifest.json').write_bytes(manifest_bytes)
-    (v1_dir / 'manifest.sig').write_bytes(sig_bytes)
+    atomic_write = lambda p, b: (p.with_suffix(p.suffix + '.tmp').write_bytes(b), os.replace(p.with_suffix(p.suffix + '.tmp'), p))
+    atomic_write(v1_dir / 'manifest.json', manifest_bytes)
+    atomic_write(v1_dir / 'manifest.sig', sig_bytes)
     checksums = '\n'.join([
         f"{sha256_hex(manifest_bytes)}  manifest.json",
         f"{sha256_hex(sig_bytes)}  manifest.sig",
         f"{sha256_hex(domains_bytes)}  domains.json",
         f"{sha256_hex(ip_bytes)}  ip-ranges.json",
     ]) + '\n'
-    (v1_dir / 'CHECKSUMS.sha256').write_text(checksums, encoding='utf-8')
+    atomic_write(v1_dir / 'CHECKSUMS.sha256', checksums.encode('utf-8'))
     print(json.dumps({'changed': True, 'releaseSequence': next_seq, 'dataVersion': data_version, 'keyId': args.key_id}))
     return 0
 
@@ -212,6 +213,25 @@ def cmd_verify(args: argparse.Namespace) -> int:
         if len(raw) != entry['bytes'] or sha256_hex(raw) != entry['sha256']:
             print(f'FAIL: {label} hash or byte-length mismatch', file=sys.stderr)
             return 1
+    if getattr(args, 'prev_manifest', None):
+        prev_path = Path(args.prev_manifest)
+        if prev_path.is_file():
+            prev = json.loads(prev_path.read_text(encoding='utf-8'))
+            prev_seq = int(prev.get('releaseSequence', 0))
+            cur_seq = int(manifest.get('releaseSequence', 0))
+            same_payload = (
+                prev.get('files', {}).get('domains', {}).get('sha256') == manifest['files']['domains']['sha256']
+                and prev.get('files', {}).get('ipRanges', {}).get('sha256') == manifest['files']['ipRanges']['sha256']
+            )
+            if cur_seq < prev_seq:
+                print(f'FAIL: releaseSequence downgrade ({cur_seq} < {prev_seq})', file=sys.stderr)
+                return 1
+            if not same_payload and cur_seq <= prev_seq:
+                print(f'FAIL: payload changed without incrementing releaseSequence ({cur_seq} <= {prev_seq})', file=sys.stderr)
+                return 1
+            if str(manifest.get('publishedAt', '')) < str(prev.get('publishedAt', '')):
+                print('FAIL: publishedAt timestamp moved backwards', file=sys.stderr)
+                return 1
     print(json.dumps({'ok': True, 'releaseSequence': manifest['releaseSequence'], 'dataVersion': manifest['dataVersion'], 'keyId': sig_obj['keyId']}))
     return 0
 
@@ -236,6 +256,7 @@ def main() -> int:
     p_v = sub.add_parser('verify')
     p_v.add_argument('--repo-dir', default='.')
     p_v.add_argument('--public-key-spki', required=True)
+    p_v.add_argument('--prev-manifest', default=None, help='Optional prior manifest.json for anti-replay/downgrade verification')
 
     args = parser.parse_args()
     if args.cmd == 'keygen':

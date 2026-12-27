@@ -2,8 +2,8 @@ name: Update Signed Iran Routing Data
 
 on:
   schedule:
-    # Daily upstream & freshness validation at 03:00 UTC.
-    # Weekly IP ranges refresh runs on Sundays; live domain revalidation runs on 1st & 15th (~14 days).
+    # Daily upstream check (v2fly + PSL) at 03:00 UTC.
+    # Weekly RIPEstat IR IP ranges refresh on Sundays; live domain discovery + revalidation on 1st & 15th UTC.
     - cron: '0 3 * * *'
   workflow_dispatch:
     inputs:
@@ -12,12 +12,12 @@ on:
         type: boolean
         default: true
       revalidate_domains:
-        description: 'Run live DNS+RIPEstat domain revalidation now'
+        description: 'Run live autonomous discovery, revalidation & quarantine cycle now'
         type: boolean
         default: false
 
-permissions:
-  contents: write
+# Least privilege: deny all ambient permissions by default; grant only what the single job requires.
+permissions: {}
 
 concurrency:
   group: fuji-data-iran-routing
@@ -26,32 +26,41 @@ concurrency:
 jobs:
   update-and-sign:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      issues: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
 
-      - name: Install cryptography dependency
-        run: python3 -m pip install --quiet cryptography
+      - name: Install pinned wheel-only cryptography dependency
+        run: python3 -m pip install --quiet --only-binary=:all: cryptography==51.0.1
 
-      - name: Run scheduled or manual data update with safety gates
+      - name: Run pipeline unit tests before data mutation
+        run: python3 -m unittest discover -s scripts/tests -v
+
+      - name: Snapshot previous signed manifest for anti-replay check
+        run: cp routing/iran/v1/manifest.json /tmp/prev-manifest.json
+
+      - name: Run scheduled or manual autonomous data update with safety gates
         id: update
         env:
           INPUT_REFRESH_IP: ${{ inputs.refresh_ip || '' }}
           INPUT_REVALIDATE: ${{ inputs.revalidate_domains || '' }}
           EVENT_NAME: ${{ github.event_name }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           FLAGS="--validate-only"
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            FLAGS=""
+            FLAGS="--check-upstreams"
             [ "$INPUT_REFRESH_IP" = "true" ] && FLAGS="$FLAGS --refresh-ip"
             [ "$INPUT_REVALIDATE" = "true" ] && FLAGS="$FLAGS --revalidate-domains"
-            [ -z "$FLAGS" ] && FLAGS="--validate-only"
           else
             DOW="$(date -u +%u)"
             DOM="$(date -u +%d)"
@@ -70,28 +79,77 @@ jobs:
           SIGNING_KEY_ID: fuji-data-prod-2026-v1
         run: |
           if [ -z "$FUJI_DATA_SIGNING_PRIVATE_KEY" ]; then
-            echo "FUJI_DATA_SIGNING_PRIVATE_KEY secret is not configured; skipping signing."
+            echo "FUJI_DATA_SIGNING_PRIVATE_KEY secret is not configured; aborting."
             exit 1
           fi
           python3 scripts/sign_release.py sign --repo-dir . --key-id "$SIGNING_KEY_ID"
 
-      - name: Verify signed release offline before commit
+      - name: Verify signature, checksums, and anti-downgrade sequence before commit
         run: |
           python3 scripts/sign_release.py verify \
             --repo-dir . \
+            --prev-manifest /tmp/prev-manifest.json \
             --public-key-spki "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWhRfPi62nfm7gseCbs4RHTjnEitY1cFgAT6n35pGRvNFyI0tCE+sSsJwrobX5+cEcWK0Z/WQDYOlww2rTjWMDg=="
           (cd routing/iran/v1 && sha256sum -c CHECKSUMS.sha256)
 
       - name: Commit and push only if verified changes exist
         run: |
-          if git diff --quiet routing/iran/v1/; then
-            echo "No verified data changes to publish."
+          if git diff --quiet routing/iran/v1/ state/; then
+            echo "No verified data or state changes to publish."
             exit 0
           fi
           git config user.name "fuji-data-bot"
           git config user.email "fuji-data-bot@users.noreply.github.com"
           SEQ="$(python3 -c "import json; print(json.load(open('routing/iran/v1/manifest.json'))['releaseSequence'])")"
           VER="$(python3 -c "import json; print(json.load(open('routing/iran/v1/manifest.json'))['dataVersion'])")"
-          git add routing/iran/v1/
+          git add routing/iran/v1/ state/
           git commit -m "Update routing/iran/v1 to $VER (sequence $SEQ)"
           git push origin HEAD:main
+
+      - name: Write run metrics to GitHub Step Summary
+        if: always()
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          from pathlib import Path
+          print("## Fuji Data Autonomous Run Summary")
+          rep = Path('state/last-run-report.json')
+          mf = Path('routing/iran/v1/manifest.json')
+          if mf.is_file():
+              m = json.loads(mf.read_text())
+              c = m['coverage']
+              print(f"- **Release Sequence:** `{m['releaseSequence']}` | **Data Version:** `{m['dataVersion']}` | **Published At:** `{m['publishedAt']}`")
+              print(f"- **Coverage:** independent=`{c['independentRevalidatedDomains']:,}`, v2fly=`{c['v2flyDomains']}`, bootmortisOnly=`{c['bootmortisOnlyDomains']:,}`, IPv4=`{c['ipv4Ranges']:,}`, IPv6=`{c['ipv6Ranges']:,}`")
+          if rep.is_file():
+              r = json.loads(rep.read_text())
+              print(f"- **Updater Elapsed:** `{r.get('elapsedSeconds')}s` | **Changed:** `{r.get('changed')}`")
+              if 'revalidation' in r:
+                  rv = r['revalidation']
+                  print(f"- **Revalidation:** probed=`{rv['probed']:,}`, IR-IP=`{rv['passedIrIp']:,}`, BGP-ASN=`{rv['passedIrBgpAsn']:,}`, IR-NS=`{rv['passedIrNs']:,}`, discovered=`{rv['discoveredNew']:,}`, recovered=`{rv['recoveredFromQuarantine']:,}`, quarantineTransient=`{rv['quarantinedTransient']:,}`, quarantineSuspect=`{rv['quarantinedSuspect']:,}`, retired=`{rv['retiredStaleOrDead']:,}`")
+          PY
+
+      - name: Alert owner via GitHub Issue on workflow failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create "automation-alert" --color "d93f0b" --description "Automated fuji-data pipeline failure alert" --force || true
+          OPEN_NUM="$(gh issue list --label "automation-alert" --state open --limit 1 --json number --jq '.[0].number // empty')"
+          BODY="Autonomous update workflow failed (last known-good \`routing/iran/v1/\` release was preserved fail-closed). Inspect logs: ${RUN_URL}"
+          if [ -n "$OPEN_NUM" ]; then
+            gh issue comment "$OPEN_NUM" --body "$BODY"
+          else
+            gh issue create --title "Fuji Data autonomous update failure alert" --label "automation-alert" --body "$BODY"
+          fi
+
+      - name: Auto-resolve open alert issue on recovery
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          OPEN_NUM="$(gh issue list --label "automation-alert" --state open --limit 1 --json number --jq '.[0].number // empty')"
+          if [ -n "$OPEN_NUM" ]; then
+            gh issue close "$OPEN_NUM" --comment "Resolved automatically by successful run: ${RUN_URL}"
+          fi

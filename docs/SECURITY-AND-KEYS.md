@@ -5,7 +5,8 @@
 - **Algorithm:** `ECDSA-P256-SHA256` (NIST P-256 / secp256r1, IEEE P1363 64-byte raw `r || s` signature over exact UTF-8 bytes of `routing/iran/v1/manifest.json`).
 - **Active Production Key ID:** `fuji-data-prod-2026-v1`
 - **Pinned Public Key (SPKI Base64):** `MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWhRfPi62nfm7gseCbs4RHTjnEitY1cFgAT6n35pGRvNFyI0tCE+sSsJwrobX5+cEcWK0Z/WQDYOlww2rTjWMDg==`
-- **Private Key Custody:** Stored strictly outside all Git repositories (offline owner vault + encrypted GitHub Actions Repository Secret `FUJI_DATA_SIGNING_PRIVATE_KEY`). Never committed, logged, or embedded in clients.
+- **Private Key Custody:** Stored strictly outside all Git repositories (offline owner vault + encrypted GitHub Actions Repository Secret `FUJI_DATA_SIGNING_PRIVATE_KEY`, scoped ONLY to the single signing step after all validation gates pass). Never committed, logged, or embedded in clients.
+- **Workflow Supply-Chain Hardening:** Workflow uses top-level `permissions: {}`, immutable 40-char commit-SHA pinned actions (`actions/checkout`, `actions/setup-python`), pinned wheel-only `cryptography==51.0.1`, pre-publish unit tests, `--prev-manifest` anti-replay/downgrade checks, and automatic `automation-alert` GitHub Issue alerting on failure with auto-closure upon recovery.
 - **Test Key Isolation:** Ephemeral test keys (`fuji-data-test-v1`) are used exclusively in local CI/E2E tests and are explicitly blocked from production builds by `release_preflight.py`.
 
 ## Client-Side Protections
