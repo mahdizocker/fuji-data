@@ -17,6 +17,9 @@ import sign_release  # noqa: E402
 import update_iran_routing as updater  # noqa: E402
 
 
+PINNED_ITO_URL = 'https://raw.githubusercontent.com/bootmortis/ito-gov-mirror/' + 'a' * 40 + '/out/domains.csv'
+
+
 def make_base_domains(initial_domains: list[str], verified_at: str = '2026-12-01') -> dict:
     return {
         'version': 1,
@@ -27,7 +30,7 @@ def make_base_domains(initial_domains: list[str], verified_at: str = '2026-12-01
         'records': [{'domain': 'digikala.com', 'level': 'verified-iranian-service', 'verifiedAt': verified_at}],
         'aliases': [],
         'routingLists': [{
-            'sources': ['https://raw.githubusercontent.com/bootmortis/ito-gov-mirror/main/out/domains.csv', updater.RIPE_URL],
+            'sources': [PINNED_ITO_URL, updater.RIPE_URL],
             'verifiedAt': verified_at,
             'evidence': ['assessed-routing-category', 'independent-ripe-ir-dns-corroboration'],
             'domains': sorted(initial_domains),
@@ -122,7 +125,7 @@ class AutonomousQuarantineAndRecoveryTests(unittest.TestCase):
         verdicts['google.com'] = 'pass_ir_ip'
         verdicts['ads.example.com'] = 'pass_ir_ip'
         verdicts['co.uk'] = 'pass_ir_ip'
-        cand_srcs = {'fresh-iran.example': ['https://raw.githubusercontent.com/bootmortis/ito-gov-mirror/main/out/domains.csv']}
+        cand_srcs = {'fresh-iran.example': [PINNED_ITO_URL]}
         doc, _, stats = updater.apply_revalidation_state_machine(
             base, {'version': 1, 'domains': {}}, verdicts, cand_srcs, dt.date(2026, 12, 15), {'ads.example.com'}, {'co.uk'}
         )
@@ -132,6 +135,20 @@ class AutonomousQuarantineAndRecoveryTests(unittest.TestCase):
         self.assertNotIn('ads.example.com', active)
         self.assertNotIn('co.uk', active)
         self.assertEqual(stats['discoveredNew'], 1)
+
+    def test_validator_rejects_unpinned_mirror_urls_and_duplicate_domains(self):
+        ip_ok = {'version': 1, 'ipv4Ranges': [['01', '02']] * 250, 'ipv6Ranges': [['01', '02']] * 60}
+        bad_unpinned = make_base_domains([f's{i}.example' for i in range(1050)], verified_at='2026-12-01')
+        bad_unpinned['routingLists'][0]['sources'] = [
+            'https://raw.githubusercontent.com/bootmortis/ito-gov-mirror/main/out/domains.csv',
+            updater.RIPE_URL,
+        ]
+        with self.assertRaisesRegex(RuntimeError, 'Untrusted or unpinned'):
+            updater.validate_domains_and_ip(bad_unpinned, ip_ok, today=dt.date(2026, 12, 15))
+
+        bad_dup = make_base_domains(['digikala.com'] + [f's{i}.example' for i in range(1050)], verified_at='2026-12-01')
+        with self.assertRaisesRegex(RuntimeError, 'Duplicate domain'):
+            updater.validate_domains_and_ip(bad_dup, ip_ok, today=dt.date(2026, 12, 15))
 
     def test_sign_release_rejects_replay_and_downgrade_against_prev_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -54,11 +54,20 @@ V2FLY_RAW_BASE = 'https://raw.githubusercontent.com/v2fly/domain-list-community/
 PSL_COMMIT_URL = 'https://api.github.com/repos/publicsuffix/list/commits/main'
 PSL_RAW_URL = 'https://raw.githubusercontent.com/publicsuffix/list/{sha}/public_suffix_list.dat'
 
-# Licensed MIT Iranian registry mirrors for autonomous candidate discovery
+# Licensed MIT Iranian registry mirrors for autonomous candidate discovery (commit SHAs resolved dynamically)
 DISCOVERY_MIRRORS = [
-    ('ITO mirror', 'https://raw.githubusercontent.com/bootmortis/ito-gov-mirror/main/out/domains.csv', 'MIT'),
-    ('Enamad mirror', 'https://raw.githubusercontent.com/bootmortis/enamad-mirror/main/out/domains.csv', 'MIT'),
-    ('IWMF mirror', 'https://raw.githubusercontent.com/Chocolate4U/iwmf.ir-Mirror/main/data/iwmf.csv', 'MIT'),
+    ('ITO mirror', 'bootmortis/ito-gov-mirror', 'out/domains.csv', 'MIT'),
+    ('Enamad mirror', 'bootmortis/enamad-mirror', 'out/domains.csv', 'MIT'),
+    ('IWMF mirror', 'Chocolate4U/iwmf.ir-Mirror', 'data/iwmf.csv', 'MIT'),
+]
+
+ALLOWED_ROUTING_SOURCE_PATTERNS = [
+    re.compile(r'^https://github\.com/bootmortis/iran-hosted-domains/releases/download/[^/]+/clash_rules_other\.txt$'),
+    re.compile(r'^https://raw\.githubusercontent\.com/v2fly/domain-list-community/[a-f0-9]{40}/data/[a-z0-9-]+$'),
+    re.compile(r'^https://stat\.ripe\.net/data/country-resource-list/data\.json\?resource=ir&v4_format=prefix$'),
+    re.compile(r'^https://raw\.githubusercontent\.com/bootmortis/ito-gov-mirror/[a-f0-9]{40}/out/domains\.csv$'),
+    re.compile(r'^https://raw\.githubusercontent\.com/bootmortis/enamad-mirror/[a-f0-9]{40}/out/domains\.csv$'),
+    re.compile(r'^https://raw\.githubusercontent\.com/Chocolate4U/iwmf\.ir-Mirror/[a-f0-9]{40}/data/iwmf\.csv$'),
 ]
 
 MAX_ROUTING_LIST_AGE_DAYS = 90
@@ -570,20 +579,29 @@ def fetch_public_suffixes() -> tuple[set[str], dict[str, Any]]:
     }
 
 
-def fetch_discovery_mirror_candidates(exclusions: set[str], psl: set[str]) -> tuple[dict[str, set[str]], list[dict[str, Any]]]:
-    """Fetch licensed MIT Iranian registry mirrors for autonomous new-domain discovery.
+def fetch_discovery_mirror_candidates(exclusions: set[str], psl: set[str]) -> tuple[dict[str, set[str]], list[dict[str, Any]], dict[str, str]]:
+    """Fetch licensed MIT Iranian registry mirrors pinned to immutable 40-hex commit SHAs.
     Optional per-mirror failure is logged and tolerated without aborting healthy sources.
     """
     cand_sources: dict[str, set[str]] = {}
     mirror_status: list[dict[str, Any]] = []
-    for name, url, lic in DISCOVERY_MIRRORS:
+    pinned_urls: dict[str, str] = {}
+    for name, repo, rel_path, lic in DISCOVERY_MIRRORS:
         try:
+            repo_meta = json.loads(http_get_bytes(f'https://api.github.com/repos/{repo}', max_bytes=2 * 1024 * 1024).decode('utf-8'))
+            branch = str(repo_meta.get('default_branch') or 'main')
+            commit = json.loads(http_get_bytes(f'https://api.github.com/repos/{repo}/commits/{branch}', max_bytes=2 * 1024 * 1024).decode('utf-8'))
+            sha = str(commit['sha'])
+            if not re.fullmatch(r'[a-f0-9]{40}', sha):
+                raise RuntimeError(f'Invalid commit SHA for {repo}')
+            url = f'https://raw.githubusercontent.com/{repo}/{sha}/{rel_path}'
+            pinned_urls[repo] = url
             raw = http_get_bytes(url, max_bytes=16 * 1024 * 1024)
             text = raw.decode('utf-8', errors='replace')
             found = 0
             reader = csv.reader(io.StringIO(text))
             for row in reader:
-                for cell in row[:2]:
+                for cell in row[:4]:
                     dom = normalize_domain(cell)
                     if not dom or dom in psl or is_global_blocked(dom):
                         continue
@@ -592,10 +610,10 @@ def fetch_discovery_mirror_candidates(exclusions: set[str], psl: set[str]) -> tu
                     cand_sources.setdefault(dom, set()).add(url)
                     found += 1
                     break
-            mirror_status.append({'name': name, 'url': url, 'license': lic, 'status': 'ok', 'candidates': found})
+            mirror_status.append({'name': name, 'url': url, 'license': lic, 'revision': sha, 'status': 'ok', 'candidates': found})
         except Exception as exc:
-            mirror_status.append({'name': name, 'url': url, 'license': lic, 'status': 'unavailable', 'error': str(exc)[:180]})
-    return cand_sources, mirror_status
+            mirror_status.append({'name': name, 'repo': repo, 'license': lic, 'status': 'unavailable', 'error': str(exc)[:180]})
+    return cand_sources, mirror_status, pinned_urls
 
 
 # ---------- Quarantine / Retry / Automatic Recovery State Machine ----------
@@ -800,18 +818,48 @@ def apply_revalidation_state_machine(
             else:
                 stats['retiredStaleOrDead'] += 1
 
-    # Rebuild routingLists cleanly:
-    # 1. Preserve non-revalidated groups (v2fly, curated references, remaining bootmortis tail minus promoted & capped dead prune)
+    # Rebuild routingLists cleanly with strict client schema parity:
+    # - Exclude curated records & aliases (client rejects duplicate domain across records and routingLists)
+    # - Keep only SHA-pinned allowed source URLs (replace any legacy /main/ mirror URLs)
+    # - Deduplicate strictly across all routingLists groups
+    curated_reserved: set[str] = {
+        str(r['domain']).lower() for r in domains_doc.get('records', []) if isinstance(r, dict) and r.get('domain')
+    } | {
+        str(a['domain']).lower() for a in domains_doc.get('aliases', []) if isinstance(a, dict) and a.get('domain')
+    }
+
+    def sanitize_sources(raw_srcs: list[str], fallback_srcs: list[str] | None = None) -> list[str]:
+        valid = [s for s in raw_srcs if any(p.match(s) for p in ALLOWED_ROUTING_SOURCE_PATTERNS)]
+        if fallback_srcs:
+            for s in fallback_srcs:
+                if any(p.match(s) for p in ALLOWED_ROUTING_SOURCE_PATTERNS) and s not in valid:
+                    valid.append(s)
+        if RIPE_URL not in valid:
+            valid.append(RIPE_URL)
+        has_discovery = any(
+            any(tok in s for tok in ('/ito-gov-mirror/', '/enamad-mirror/', '/iwmf.ir-Mirror/', '/bootmortis/iran-hosted-domains/'))
+            for s in valid
+        )
+        if not has_discovery:
+            return []
+        return sorted(set(valid))
+
     new_routing_lists: list[dict[str, Any]] = []
     reval_active_domains: set[str] = set()
     grouped_reval: dict[tuple[tuple[str, ...], str], list[str]] = {}
 
     for dom, meta in entries.items():
+        if dom in curated_reserved or dom in psl or is_global_blocked(dom):
+            continue
         if meta['state'] in ('active', 'quarantine_transient') and meta.get('lastVerifiedAt'):
             v_str = str(meta['lastVerifiedAt'])
             age = (today - dt.date.fromisoformat(v_str)).days
             if 0 <= age <= MAX_ROUTING_LIST_AGE_DAYS:
-                key = (tuple(sorted(meta['sources'])), v_str)
+                clean_srcs = sanitize_sources(list(meta.get('sources', [])), candidate_sources.get(dom))
+                if not clean_srcs:
+                    continue
+                meta['sources'] = clean_srcs
+                key = (tuple(clean_srcs), v_str)
                 grouped_reval.setdefault(key, []).append(dom)
                 reval_active_domains.add(dom)
 
@@ -824,36 +872,41 @@ def apply_revalidation_state_machine(
             'exactDomains': [],
         })
 
-    # Keep non-stat.ripe.net groups (v2fly, bootmortis-only tail) without overlapping reval_active_domains
+    # Keep non-stat.ripe.net groups (v2fly, bootmortis-only tail) without overlapping curated/reval/earlier groups
     max_prune = int(prev_active_count * MAX_BOOTMORTIS_DEAD_PRUNE_RATIO) if prev_active_count >= 1000 else len(bm_dead_pruned)
     pruned_allowed = set(sorted(bm_dead_pruned)[:max_prune])
+    seen_all: set[str] = set(curated_reserved) | set(reval_active_domains)
 
     for grp in domains_doc.get('routingLists', []):
         srcs = grp.get('sources', [])
         if any(s.startswith('https://stat.ripe.net/') for s in srcs):
             continue
         is_bm_only = bool(srcs) and all('bootmortis/iran-hosted-domains' in s for s in srcs)
-        kept_doms = [
-            d for d in grp.get('domains', [])
-            if d not in reval_active_domains
-            and d not in psl
-            and not is_global_blocked(d)
-            and not any(s in exclusions for s in domain_suffixes(d))
-            and not (is_bm_only and d in pruned_allowed)
-        ]
-        kept_exact = [
-            d for d in grp.get('exactDomains', [])
-            if d not in reval_active_domains
-            and d not in psl
-            and not is_global_blocked(d)
-            and not any(s in exclusions for s in domain_suffixes(d))
-            and not (is_bm_only and d in pruned_allowed)
-        ]
+        kept_doms = []
+        for d in sorted(set(grp.get('domains', []))):
+            if d in seen_all or d in psl or is_global_blocked(d):
+                continue
+            if any(s in exclusions for s in domain_suffixes(d)):
+                continue
+            if is_bm_only and d in pruned_allowed:
+                continue
+            seen_all.add(d)
+            kept_doms.append(d)
+        kept_exact = []
+        for d in sorted(set(grp.get('exactDomains', []))):
+            if d in seen_all or d in psl or is_global_blocked(d):
+                continue
+            if any(s in exclusions for s in domain_suffixes(d)):
+                continue
+            if is_bm_only and d in pruned_allowed:
+                continue
+            seen_all.add(d)
+            kept_exact.append(d)
         if kept_doms or kept_exact:
             new_routing_lists.append({
                 **grp,
-                'domains': sorted(set(kept_doms)),
-                'exactDomains': sorted(set(kept_exact)),
+                'domains': kept_doms,
+                'exactDomains': kept_exact,
             })
 
     new_active_count = sum(len(g.get('domains', [])) + len(g.get('exactDomains', [])) for g in new_routing_lists)
@@ -965,16 +1018,41 @@ def validate_domains_and_ip(domains: dict[str, Any], ip_ranges: dict[str, Any], 
     today = today or utc_now().date()
     if domains.get('version') != 1 or ip_ranges.get('version') != 1:
         raise RuntimeError('Unexpected dataset schema version')
+    seen_domains: set[str] = set()
+    for rec in domains.get('records', []):
+        d = str(rec.get('domain', '')).lower()
+        if not d or d in seen_domains:
+            raise RuntimeError(f'Duplicate or invalid curated record domain: {d}')
+        seen_domains.add(d)
+
     active_routing_doms = 0
     for grp in domains.get('routingLists', []):
         v_date = dt.date.fromisoformat(grp['verifiedAt'])
         if v_date > today:
             raise RuntimeError(f'Future-dated routing list rejected: {grp["verifiedAt"]}')
+        srcs = grp.get('sources', [])
+        ev = grp.get('evidence', [])
+        if not srcs or not all(isinstance(s, str) and any(p.match(s) for p in ALLOWED_ROUTING_SOURCE_PATTERNS) for s in srcs):
+            raise RuntimeError(f'Untrusted or unpinned routing list source URL: {srcs}')
+        if 'assessed-routing-category' not in ev:
+            raise RuntimeError('Missing required assessed-routing-category evidence')
+        uses_ripe_or_mirrors = any(
+            s.startswith('https://stat.ripe.net/') or any(m in s for m in ('/ito-gov-mirror/', '/enamad-mirror/', '/iwmf.ir-Mirror/'))
+            for s in srcs
+        )
+        if uses_ripe_or_mirrors:
+            if RIPE_URL not in srcs or 'independent-ripe-ir-dns-corroboration' not in ev:
+                raise RuntimeError(f'Revalidated routing group missing RIPEstat corroboration: {srcs}')
+            if not any(any(m in s for m in ('/ito-gov-mirror/', '/enamad-mirror/', '/iwmf.ir-Mirror/', '/bootmortis/iran-hosted-domains/')) for s in srcs):
+                raise RuntimeError(f'Revalidated routing group missing licensed discovery source: {srcs}')
         if (today - v_date).days <= MAX_ROUTING_LIST_AGE_DAYS:
             active_routing_doms += len(grp.get('domains', [])) + len(grp.get('exactDomains', []))
         for d in grp.get('domains', []) + grp.get('exactDomains', []):
             if is_global_blocked(d):
                 raise RuntimeError(f'Global domain smuggled into routing list: {d}')
+            if d in seen_domains:
+                raise RuntimeError(f'Duplicate domain across records/routingLists: {d}')
+            seen_domains.add(d)
     if active_routing_doms < 1000:
         raise RuntimeError(f'Active routing domain count dangerously low ({active_routing_doms})')
     if len(ip_ranges.get('ipv4Ranges', [])) < 200 or len(ip_ranges.get('ipv6Ranges', [])) < 50:
@@ -1026,8 +1104,21 @@ def main(argv: list[str] | None = None) -> int:
             report['psl'] = {'revision': psl_src['revision'], 'suffixCount': len(psl)}
 
         if args.revalidate_domains:
-            cand_sources_sets, mirror_status = fetch_discovery_mirror_candidates(exclusions, psl)
+            cand_sources_sets, mirror_status, pinned_mirror_urls = fetch_discovery_mirror_candidates(exclusions, psl)
             report['discoveryMirrors'] = mirror_status
+
+            # Normalize any legacy unpinned /main/ mirror URLs in prior health_state to current pinned SHAs
+            for meta in health_state.get('domains', {}).values():
+                if isinstance(meta.get('sources'), list):
+                    fixed = []
+                    for s in meta['sources']:
+                        replaced_url = s
+                        for repo, pinned in pinned_mirror_urls.items():
+                            if f'/{repo}/main/' in s or f'/{repo}/master/' in s:
+                                replaced_url = pinned
+                                break
+                        fixed.append(replaced_url)
+                    meta['sources'] = sorted(set(fixed))
 
             # Collect all targets: active revalidated + quarantined + retired (recovery probe) + bootmortis tail + newly discovered MIT mirror candidates
             existing_reval: set[str] = set()
