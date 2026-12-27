@@ -40,7 +40,8 @@ jobs:
           python-version: '3.12'
 
       - name: Install pinned wheel-only cryptography dependency
-        run: python3 -m pip install --quiet --only-binary=:all: cryptography==51.0.1
+        run: |
+          python3 -m pip install --quiet --only-binary=:all: cryptography==51.0.1
 
       - name: Run pipeline unit tests before data mutation
         run: python3 -m unittest discover -s scripts/tests -v
