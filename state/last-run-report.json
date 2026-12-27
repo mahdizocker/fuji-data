@@ -1,5 +1,5 @@
 {
-  "startedAt": "2026-12-27T04:17:38Z",
+  "startedAt": "2026-12-27T04:24:52Z",
   "flags": {
     "check_upstreams": true,
     "refresh_ip": true,
@@ -22,48 +22,51 @@
   "discoveryMirrors": [
     {
       "name": "ITO mirror",
-      "url": "https://raw.githubusercontent.com/bootmortis/ito-gov-mirror/main/out/domains.csv",
+      "url": "https://raw.githubusercontent.com/bootmortis/ito-gov-mirror/de09c9fa8017a7240842397952e4822f9cb87f03/out/domains.csv",
       "license": "MIT",
+      "revision": "de09c9fa8017a7240842397952e4822f9cb87f03",
       "status": "ok",
       "candidates": 20371
     },
     {
       "name": "Enamad mirror",
-      "url": "https://raw.githubusercontent.com/bootmortis/enamad-mirror/main/out/domains.csv",
+      "url": "https://raw.githubusercontent.com/bootmortis/enamad-mirror/399737bbec2551b31f1e971d51fa2f487a597598/out/domains.csv",
       "license": "MIT",
+      "revision": "399737bbec2551b31f1e971d51fa2f487a597598",
       "status": "ok",
-      "candidates": 0
+      "candidates": 40754
     },
     {
       "name": "IWMF mirror",
-      "url": "https://raw.githubusercontent.com/Chocolate4U/iwmf.ir-Mirror/main/data/iwmf.csv",
+      "url": "https://raw.githubusercontent.com/Chocolate4U/iwmf.ir-Mirror/bba2d1d57abc03764b556e71fa7a3ace6fd1e45a/data/iwmf.csv",
       "license": "MIT",
+      "revision": "bba2d1d57abc03764b556e71fa7a3ace6fd1e45a",
       "status": "ok",
-      "candidates": 10244
+      "candidates": 10269
     }
   ],
   "revalidation": {
-    "probed": 62391,
-    "passedIrIp": 34330,
-    "passedIrBgpAsn": 284,
-    "passedIrNs": 422,
-    "discoveredNew": 3085,
-    "recoveredFromQuarantine": 0,
-    "quarantinedTransient": 18,
-    "quarantinedSuspect": 103,
-    "retiredStaleOrDead": 0,
-    "bootmortisTailPromoted": 1326,
-    "bootmortisTailDeadPruned": 14140,
-    "previousRoutingListDomains": 57489,
-    "newRoutingListDomains": 45005,
-    "bootmortisTailDeadPrunedApplied": 14140
+    "probed": 64150,
+    "passedIrIp": 35185,
+    "passedIrBgpAsn": 313,
+    "passedIrNs": 420,
+    "discoveredNew": 856,
+    "recoveredFromQuarantine": 61,
+    "quarantinedTransient": 21,
+    "quarantinedSuspect": 7211,
+    "retiredStaleOrDead": 14145,
+    "bootmortisTailPromoted": 22,
+    "bootmortisTailDeadPruned": 3,
+    "previousRoutingListDomains": 45005,
+    "newRoutingListDomains": 45842,
+    "bootmortisTailDeadPrunedApplied": 3
   },
   "validation": {
-    "activeRoutingDomains": 45005,
+    "activeRoutingDomains": 45842,
     "ipv4Ranges": 1751,
     "ipv6Ranges": 578
   },
   "changed": true,
-  "elapsedSeconds": 188.4,
+  "elapsedSeconds": 153.98,
   "ok": true
 }
