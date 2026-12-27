@@ -1047,6 +1047,7 @@ def apply_revalidation_state_machine(
             'updatedAt': now_iso,
         })
     updated_doc['sources'] = new_sources
+    sync_pipeline_summary(updated_doc)
 
     next_health: dict[str, Any] = {
         'version': 1,
@@ -1063,6 +1064,41 @@ def apply_revalidation_state_machine(
     stats['previousRoutingListDomains'] = prev_active_count
     stats['newRoutingListDomains'] = new_active_count
     return updated_doc, next_health, stats
+
+
+def sync_pipeline_summary(domains_doc: dict[str, Any]) -> bool:
+    """Keep pipelineSummary strictly synchronized with published records, aliases, routingLists, and withheldDomains."""
+    verified_domains: set[str] = {
+        str(r.get('domain', '')).lower().rstrip('.') for r in domains_doc.get('records', []) if r.get('domain')
+    } | {
+        str(a.get('domain', '')).lower().rstrip('.') for a in domains_doc.get('aliases', []) if a.get('domain')
+    }
+    for grp in domains_doc.get('routingLists', []):
+        for key in ('domains', 'exactDomains'):
+            for d in grp.get(key, []):
+                if d:
+                    verified_domains.add(str(d).lower().rstrip('.'))
+
+    prev = domains_doc.get('pipelineSummary') if isinstance(domains_doc.get('pipelineSummary'), dict) else {}
+    catalog_domains = len(verified_domains)
+    covered_subdomains = 0
+    verified_total = catalog_domains + covered_subdomains
+    rejected = len(domains_doc.get('withheldDomains', []))
+    ambiguous = max(0, int(prev.get('ambiguous', 0))) if isinstance(prev.get('ambiguous'), int) else 0
+    candidates = verified_total + rejected + ambiguous
+
+    next_summary = dict(prev)
+    next_summary['catalogDomains'] = catalog_domains
+    next_summary['coveredSubdomains'] = covered_subdomains
+    next_summary['verified'] = verified_total
+    next_summary['rejected'] = rejected
+    next_summary['ambiguous'] = ambiguous
+    next_summary['candidates'] = candidates
+    next_summary['aliasesFound'] = len(domains_doc.get('aliases', []))
+    if next_summary == prev:
+        return False
+    domains_doc['pipelineSummary'] = next_summary
+    return True
 
 
 def update_v2fly_group(domains_doc: dict[str, Any], v2fly_info: dict[str, Any], psl: set[str]) -> bool:
@@ -1114,6 +1150,7 @@ def update_v2fly_group(domains_doc: dict[str, Any], v2fly_info: dict[str, Any], 
     domains_doc['updatedAt'] = max(str(domains_doc.get('updatedAt') or ''), v2fly_info['updatedAt'])
     domains_doc['generatedAt'] = iso_z(utc_now())
     domains_doc['dataVersion'] = domains_doc['updatedAt'][:10].replace('-', '.')
+    sync_pipeline_summary(domains_doc)
     return True
 
 
@@ -1170,6 +1207,18 @@ def validate_domains_and_ip(
             seen_domains.add(d)
     if active_routing_doms < 1000:
         raise RuntimeError(f'Active routing domain count dangerously low ({active_routing_doms})')
+    summary = domains.get('pipelineSummary')
+    if isinstance(summary, dict):
+        verified_domains = set(seen_domains) | {str(a.get('domain', '')).lower().rstrip('.') for a in domains.get('aliases', []) if a.get('domain')}
+        covered = summary.get('coveredSubdomains', 0)
+        if (
+            summary.get('catalogDomains', summary.get('verified')) != len(verified_domains)
+            or summary.get('verified') != len(verified_domains) + covered
+            or summary.get('candidates') != sum(summary.get(k, -1) for k in ('verified', 'rejected', 'ambiguous'))
+        ):
+            raise RuntimeError(
+                f'pipelineSummary counts are inconsistent with published domains ({summary.get("catalogDomains")} != {len(verified_domains)})'
+            )
     if len(ip_ranges.get('ipv4Ranges', [])) < 200 or len(ip_ranges.get('ipv6Ranges', [])) < 50:
         raise RuntimeError('IP range count below safety floor')
     return {
@@ -1303,6 +1352,12 @@ def main(argv: list[str] | None = None) -> int:
                 rotation_meta=rotation_meta,
             )
             report['revalidation'] = reval_stats
+            changed = True
+
+        if sync_pipeline_summary(domains_doc):
+            now_iso = iso_z(utc_now())
+            domains_doc['generatedAt'] = now_iso
+            domains_doc['updatedAt'] = now_iso
             changed = True
 
         val_summary = validate_domains_and_ip(domains_doc, ip_snap, health_state=health_state if args.revalidate_domains else None)

@@ -312,6 +312,22 @@ elif args[:2] == ['issue', 'close']:
             self.assertEqual(db['issues'][0]['state'], 'closed')
             self.assertEqual(len(db['issues'][0]['comments']), 3)
 
+    def test_pipeline_summary_sync_matches_published_counts_and_rejects_stale_summary(self):
+        doc = make_base_domains([f'd{i}.example' for i in range(1100)], verified_at='2026-12-27')
+        doc['pipelineSummary'] = {'catalogDomains': 99999, 'coveredSubdomains': 10, 'verified': 100009, 'rejected': 1, 'ambiguous': 2, 'candidates': 100012}
+        doc['withheldDomains'] = ['blocked.example']
+        ip_snap = {'version': 1, 'ipv4Ranges': [['05000000', '050000ff']] * 210, 'ipv6Ranges': [['2a000000' + '0' * 24, '2a000000' + 'f' * 24]] * 60}
+        with self.assertRaises(RuntimeError):
+            updater.validate_domains_and_ip(doc, ip_snap, today=dt.date(2026, 12, 27))
+        self.assertTrue(updater.sync_pipeline_summary(doc))
+        self.assertEqual(doc['pipelineSummary']['catalogDomains'], 1101)
+        self.assertEqual(doc['pipelineSummary']['verified'], 1101)
+        self.assertEqual(doc['pipelineSummary']['rejected'], 1)
+        self.assertEqual(doc['pipelineSummary']['candidates'], 1104)
+        self.assertFalse(updater.sync_pipeline_summary(doc))
+        res = updater.validate_domains_and_ip(doc, ip_snap, today=dt.date(2026, 12, 27))
+        self.assertEqual(res['activeRoutingDomains'], 1100)
+
 
 if __name__ == '__main__':
     unittest.main()
