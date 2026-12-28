@@ -1,5 +1,5 @@
 {
-  "startedAt": "2026-12-27T10:54:51Z",
+  "startedAt": "2026-12-28T10:51:02Z",
   "flags": {
     "check_upstreams": true,
     "refresh_ip": false,
@@ -8,9 +8,9 @@
     "concurrency": 160
   },
   "v2fly": {
-    "sha": "2c22408bf551d648cad456c14499ca7a508e8952",
-    "updatedAt": "2026-12-25T10:43:04Z",
-    "changed": false,
+    "sha": "a7c1bf078fcf19d9853a74b913b1be8acbf2b9e6",
+    "updatedAt": "2026-12-28T06:18:49Z",
+    "changed": true,
     "domains": 183
   },
   "psl": {
@@ -18,11 +18,11 @@
     "suffixCount": 9184
   },
   "validation": {
-    "activeRoutingDomains": 38193,
+    "activeRoutingDomains": 38194,
     "ipv4Ranges": 1751,
     "ipv6Ranges": 578
   },
   "changed": true,
-  "elapsedSeconds": 3.68,
+  "elapsedSeconds": 3.13,
   "ok": true
 }
