@@ -1,5 +1,5 @@
 {
-  "startedAt": "2026-12-28T10:51:02Z",
+  "startedAt": "2026-12-29T10:26:18Z",
   "flags": {
     "check_upstreams": true,
     "refresh_ip": false,
@@ -8,8 +8,8 @@
     "concurrency": 160
   },
   "v2fly": {
-    "sha": "a7c1bf078fcf19d9853a74b913b1be8acbf2b9e6",
-    "updatedAt": "2026-12-28T06:18:49Z",
+    "sha": "4cd51a28285acfbbc095d6e1d92dd625b9e365f0",
+    "updatedAt": "2026-12-29T08:38:35Z",
     "changed": true,
     "domains": 183
   },
@@ -23,6 +23,6 @@
     "ipv6Ranges": 578
   },
   "changed": true,
-  "elapsedSeconds": 3.13,
+  "elapsedSeconds": 2.83,
   "ok": true
 }
