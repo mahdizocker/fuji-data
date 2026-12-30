@@ -3,9 +3,9 @@
   "dataset": "routing/iran/v1",
   "channel": "stable",
   "repository": "mahdizocker/fuji-data",
-  "releaseSequence": 7,
-  "dataVersion": "2026.12.29",
-  "publishedAt": "2026-12-29T10:26:21Z",
+  "releaseSequence": 8,
+  "dataVersion": "2026.12.30",
+  "publishedAt": "2026-12-30T10:19:07Z",
   "minExtensionVersion": 1,
   "minClients": {
     "fujiProxy": 1,
@@ -14,10 +14,10 @@
   "files": {
     "domains": {
       "path": "routing/iran/v1/domains.json",
-      "sha256": "f1383c3dcc3669f0354de4732637a19f72b501570c43a5639f11363e986e1244",
+      "sha256": "c7b36615430f6cc2211d83f72d2d5f4014e35f21a5f5f84592ff6c31034da08e",
       "bytes": 696129,
-      "dataVersion": "2026.12.29",
-      "updatedAt": "2026-12-29T08:38:35Z"
+      "dataVersion": "2026.12.30",
+      "updatedAt": "2026-12-30T03:51:26Z"
     },
     "ipRanges": {
       "path": "routing/iran/v1/ip-ranges.json",
@@ -41,10 +41,10 @@
   "sources": [
     {
       "name": "v2fly/domain-list-community",
-      "url": "https://raw.githubusercontent.com/v2fly/domain-list-community/4cd51a28285acfbbc095d6e1d92dd625b9e365f0/data/category-ir",
+      "url": "https://raw.githubusercontent.com/v2fly/domain-list-community/365e53a8a2b1785bcd0f283f313d48f47a323276/data/category-ir",
       "license": "MIT",
-      "revision": "4cd51a28285acfbbc095d6e1d92dd625b9e365f0",
-      "updatedAt": "2026-12-29T08:38:35Z",
+      "revision": "365e53a8a2b1785bcd0f283f313d48f47a323276",
+      "updatedAt": "2026-12-30T03:51:26Z",
       "sha256": "4b09de88a12ee3633a0068691f96ce2aafe03fbebf193904864a71f93e55fb8b"
     },
     {
