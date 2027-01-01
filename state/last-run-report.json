@@ -1,15 +1,17 @@
 {
-  "startedAt": "2026-12-31T10:11:46Z",
+  "startedAt": "2027-01-01T10:41:39Z",
   "flags": {
     "check_upstreams": true,
     "refresh_ip": false,
-    "revalidate_domains": false,
+    "revalidate_domains": true,
     "validate_only": false,
     "concurrency": 160
   },
+  "ipRefreshed": true,
+  "irAsnCount": 863,
   "v2fly": {
-    "sha": "a54b319844636541ebe75d7b0d35cf390cd631a6",
-    "updatedAt": "2026-12-31T06:32:24Z",
+    "sha": "6b562c47662274fd1c274e0ff6add469d31e3d14",
+    "updatedAt": "2027-01-01T04:33:55Z",
     "changed": true,
     "domains": 183
   },
@@ -17,12 +19,63 @@
     "revision": "fb7b2f6c14cfb03225337305b59adbc9a0fadc1e",
     "suffixCount": 9184
   },
+  "discoveryMirrors": [
+    {
+      "name": "ITO mirror",
+      "url": "https://raw.githubusercontent.com/bootmortis/ito-gov-mirror/de09c9fa8017a7240842397952e4822f9cb87f03/out/domains.csv",
+      "license": "MIT",
+      "revision": "de09c9fa8017a7240842397952e4822f9cb87f03",
+      "status": "ok",
+      "candidates": 20371
+    },
+    {
+      "name": "Enamad mirror",
+      "url": "https://raw.githubusercontent.com/bootmortis/enamad-mirror/399737bbec2551b31f1e971d51fa2f487a597598/out/domains.csv",
+      "license": "MIT",
+      "revision": "399737bbec2551b31f1e971d51fa2f487a597598",
+      "status": "ok",
+      "candidates": 40754
+    },
+    {
+      "name": "IWMF mirror",
+      "url": "https://raw.githubusercontent.com/Chocolate4U/iwmf.ir-Mirror/bba2d1d57abc03764b556e71fa7a3ace6fd1e45a/data/iwmf.csv",
+      "license": "MIT",
+      "revision": "bba2d1d57abc03764b556e71fa7a3ace6fd1e45a",
+      "status": "ok",
+      "candidates": 10269
+    }
+  ],
+  "rotation": {
+    "retiredCursorDomain": "dailyahvaz.com",
+    "retiredPoolSize": 14153,
+    "retiredBatchSize": 1500,
+    "retiredFullCyclesCompleted": 0,
+    "discoveryCursorDomain": "mail.khane-adabiat.com",
+    "discoveryPoolSize": 18807,
+    "discoveryBatchSize": 5000,
+    "discoveryFullCyclesCompleted": 0
+  },
+  "revalidation": {
+    "probed": 52350,
+    "passedIrIp": 35095,
+    "passedIrBgpAsn": 301,
+    "rejectedIrNsOrForeign": 7611,
+    "discoveredNew": 1,
+    "recoveredFromQuarantine": 224,
+    "quarantinedTransient": 2656,
+    "quarantinedSuspect": 710,
+    "retiredStaleOrDead": 12453,
+    "bootmortisTailPromoted": 110,
+    "bootmortisTailRemoved": 7125,
+    "previousRoutingListDomains": 38194,
+    "newRoutingListDomains": 38127
+  },
   "validation": {
-    "activeRoutingDomains": 38194,
+    "activeRoutingDomains": 38127,
     "ipv4Ranges": 1751,
     "ipv6Ranges": 578
   },
   "changed": true,
-  "elapsedSeconds": 4.73,
+  "elapsedSeconds": 287.93,
   "ok": true
 }

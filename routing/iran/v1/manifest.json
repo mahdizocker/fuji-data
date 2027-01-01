@@ -3,9 +3,9 @@
   "dataset": "routing/iran/v1",
   "channel": "stable",
   "repository": "mahdizocker/fuji-data",
-  "releaseSequence": 9,
-  "dataVersion": "2026.12.31",
-  "publishedAt": "2026-12-31T10:11:51Z",
+  "releaseSequence": 10,
+  "dataVersion": "2027.01.01",
+  "publishedAt": "2027-01-01T10:46:27Z",
   "minExtensionVersion": 1,
   "minClients": {
     "fujiProxy": 1,
@@ -14,26 +14,26 @@
   "files": {
     "domains": {
       "path": "routing/iran/v1/domains.json",
-      "sha256": "dd485175944f9e566e5cb65c3925e80a5d43b3edc7a229441e190c256aa36d1d",
-      "bytes": 696129,
-      "dataVersion": "2026.12.31",
-      "updatedAt": "2026-12-31T06:32:24Z"
+      "sha256": "afdf65394b7589d4b58d1728cd531567eb66101dfd97b30056f3622bc9070ffb",
+      "bytes": 700522,
+      "dataVersion": "2027.01.01",
+      "updatedAt": "2027-01-01T10:46:26Z"
     },
     "ipRanges": {
       "path": "routing/iran/v1/ip-ranges.json",
-      "sha256": "2062541daa2e94ab5e7fc8a3de942b1f5f18b26912af521182c2be8b98a315bb",
+      "sha256": "2658757be30078f82b5759f14b1d70fa8f9dca532fe133e12026fbec00983aee",
       "bytes": 129263,
-      "dataVersion": "2026.12.25",
-      "updatedAt": "2026-12-25T00:00:00Z"
+      "dataVersion": "2026.12.30",
+      "updatedAt": "2026-12-30T00:00:00Z"
     }
   },
   "coverage": {
     "verifiedRecords": 35,
     "aliases": 2,
-    "routingListDomains": 38194,
-    "independentRevalidatedDomains": 35417,
+    "routingListDomains": 38127,
+    "independentRevalidatedDomains": 35455,
     "v2flyDomains": 96,
-    "bootmortisOnlyDomains": 2681,
+    "bootmortisOnlyDomains": 2576,
     "withheldDomains": 571,
     "ipv4Ranges": 1751,
     "ipv6Ranges": 578
@@ -41,18 +41,18 @@
   "sources": [
     {
       "name": "v2fly/domain-list-community",
-      "url": "https://raw.githubusercontent.com/v2fly/domain-list-community/a54b319844636541ebe75d7b0d35cf390cd631a6/data/category-ir",
+      "url": "https://raw.githubusercontent.com/v2fly/domain-list-community/6b562c47662274fd1c274e0ff6add469d31e3d14/data/category-ir",
       "license": "MIT",
-      "revision": "a54b319844636541ebe75d7b0d35cf390cd631a6",
-      "updatedAt": "2026-12-31T06:32:24Z",
+      "revision": "6b562c47662274fd1c274e0ff6add469d31e3d14",
+      "updatedAt": "2027-01-01T04:33:55Z",
       "sha256": "4b09de88a12ee3633a0068691f96ce2aafe03fbebf193904864a71f93e55fb8b"
     },
     {
       "name": "fuji-revalidated-ir-hosted",
       "url": "https://stat.ripe.net/data/country-resource-list/data.json?resource=ir&v4_format=prefix",
       "license": "MIT + RIPE NCC Open Registry Data",
-      "revision": "2026-12-27",
-      "updatedAt": "2026-12-27T09:56:31Z",
+      "revision": "2027-01-01",
+      "updatedAt": "2027-01-01T10:46:26Z",
       "sha256": "99a24670d0b87b73a89c8c8c919615fd0d07b2be3a9fd6a378d1f29b7231b55e"
     },
     {
@@ -75,8 +75,8 @@
       "name": "RIPEstat Country Resource List",
       "url": "https://stat.ripe.net/data/country-resource-list/data.json?resource=ir&v4_format=prefix",
       "license": "RIPE NCC Open Registry Data",
-      "updatedAt": "2026-12-25T00:00:00Z",
-      "sha256": "0009286eb3af71c13888cf037d5d5170c13e56462d53a6e87b4da9b1030977d8"
+      "updatedAt": "2026-12-30T00:00:00Z",
+      "sha256": "f9d80988469bd5076a3658aa8e9a662daf14a368e264909fdba559f74d8c0007"
     }
   ]
 }
